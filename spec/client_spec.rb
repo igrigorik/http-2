@@ -264,6 +264,95 @@ RSpec.describe HTTP2::Client do
     end
   end
 
+  context "frames received after a local RST_STREAM" do
+    it "should ignore in-flight DATA frames without closing the connection" do
+      stream = client.new_stream
+      stream.send headers_frame
+      stream.close(:cancel)
+      expect(stream.closed).to eq :local_rst
+
+      received = []
+      stream.on(:data) { |chunk| received << chunk }
+      sent = []
+      client.on(:frame_sent) { |frame| sent << frame[:type] }
+
+      expect do
+        client << f.generate(data_frame.merge(stream: stream.id, flags: 0))
+        client << f.generate(data_frame.merge(stream: stream.id))
+      end.not_to raise_error
+
+      expect(received).to be_empty
+      expect(sent).not_to include(:goaway)
+      expect(client.state).to eq :connected
+
+      # other streams are unaffected
+      other = client.new_stream
+      expect { other.send headers_frame }.not_to raise_error
+    end
+
+    it "should ignore in-flight HEADERS (i.e. trailers) without closing the connection" do
+      stream = client.new_stream
+      stream.send headers_frame
+      client << f.generate(headers_frame.merge(stream: stream.id, payload: Compressor.new.encode([[":status", "200"]])))
+      stream.close(:cancel)
+
+      received = []
+      stream.on(:headers) { |headers| received << headers }
+
+      expect do
+        trailers = Compressor.new.encode([%w[grpc-status 1]])
+        client << f.generate(headers_frame.merge(stream: stream.id, flags: END_HEADERS | END_STREAM, payload: trailers))
+      end.not_to raise_error
+
+      expect(received).to be_empty
+      expect(client.state).to eq :connected
+    end
+
+    it "should count ignored DATA towards the connection flow-control window" do
+      stream = client.new_stream
+      stream.send headers_frame
+      stream.close(:cancel)
+
+      payload = "x" * 1024
+      expect do
+        client << f.generate(data_frame.merge(stream: stream.id, flags: 0, payload: payload))
+      end.to change(client, :local_window).by(-payload.bytesize)
+    end
+
+    it "should ignore in-flight DATA exceeding the stream content-length" do
+      stream = client.new_stream
+      stream.send headers_frame
+      response_headers = Compressor.new.encode([[":status", "200"], %w[content-length 4]])
+      client << f.generate(headers_frame.merge(stream: stream.id, payload: response_headers))
+      client << f.generate(data_frame.merge(stream: stream.id, flags: 0, payload: "ab"))
+      stream.close(:cancel)
+
+      expect do
+        client << f.generate(data_frame.merge(stream: stream.id, flags: 0, payload: "cdefgh"))
+      end.not_to raise_error
+      expect(client.state).to eq :connected
+    end
+
+    it "should stop tracking the reset stream once it is no longer recently closed" do
+      now = 0
+      allow(Process).to receive(:clock_gettime).with(Process::CLOCK_MONOTONIC) { now }
+
+      reset = client.new_stream
+      reset.send headers_frame
+      reset.close(:cancel)
+
+      # recently closed streams are purged when another stream closes, after 15 seconds
+      now = 16
+      other = client.new_stream
+      other.send headers_frame
+      other.close(:cancel)
+
+      expect do
+        client << f.generate(data_frame.merge(stream: reset.id))
+      end.to raise_error(ProtocolError)
+    end
+  end
+
   context "alt-svc" do
     context "received in the connection" do
       it "should emit :altsvc when receiving one" do
