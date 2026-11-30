@@ -69,6 +69,7 @@ module HTTP2
             @last_stream_id = 0
       @streams = {}
       @streams_recently_closed = {}
+      @streams_locally_reset = {}
       @oldest_stream_recently_closed = nil
       @pending_settings = []
 
@@ -287,6 +288,8 @@ module HTTP2
             # discarded - decoded above, so the compression state is intact.
             # Skip only this frame: later ones may serve completing streams.
             next if closed? && (stream_id > @last_stream_id || !@streams.key?(stream_id))
+            # frames the peer may have sent before receiving the RST_STREAM MUST be ignored (Section 5.1).
+            next if @streams_locally_reset.key?(stream_id)
 
             unless (stream = @streams[stream_id])
               verify_pseudo_headers(frame)
@@ -371,7 +374,13 @@ module HTTP2
             emit(:promise, stream)
             stream << frame
           else
-            if (stream = @streams[stream_id])
+            if @streams_locally_reset.key?(stream_id)
+              # ignored, although DATA still counts towards the connection flow-control window (Section 6.9).
+              if frame_type == :data
+                update_local_window(frame)
+                calculate_window_update(@local_window_limit)
+              end
+            elsif (stream = @streams[stream_id])
               stream << frame
               if frame_type == :data
                 update_local_window(frame)
@@ -402,7 +411,7 @@ module HTTP2
               # (see Section 5.1).
               when :window_update
                 unless @streams_recently_closed.key?(stream_id)
-                  connection_error(:protocol_error, msg: "sent window update on idle stream")
+                  connection_error(:protocol_error, msg: "received WINDOW_UPDATE on idle stream")
                 end
                 process_window_update(frame: frame, encode: true)
               # Endpoints MUST ignore
@@ -411,7 +420,7 @@ module HTTP2
               # time after sending END_STREAM as a connection error.
               when :rst_stream
                 unless @streams_recently_closed.key?(stream_id)
-                  connection_error(:protocol_error, msg: "sent window update on idle stream")
+                  connection_error(:protocol_error, msg: "received RST_STREAM on idle stream")
                 end
               else
                 # An endpoint that receives an unexpected stream identifier
@@ -834,11 +843,13 @@ module HTTP2
           new_oldest = nil
           # discards all streams which have closed for a while.
           # TODO: use a drop_while! variant whenever there is one.
-          @streams_recently_closed.delete_if do |_, since|
+          @streams_recently_closed.delete_if do |closed_id, since|
             unless (now - since) > 15
               new_oldest ||= since
               break
             end
+
+            @streams_locally_reset.delete(closed_id)
 
             true
           end
@@ -848,6 +859,7 @@ module HTTP2
         end
 
         @streams_recently_closed[id] = now
+        @streams_locally_reset[id] = true if stream.closed == :local_rst
       end
 
       stream.on(:frame, &method(:send))
