@@ -1,3 +1,9 @@
+## 1.3.1
+
+### Bugfixes
+
+* Allow DATA frames to be emitted after streams have been locally reset, as the spec mandates (the peer may have already sent them before processing the frame reset).
+
 ## 1.3.0
 
 ### Improvements

@@ -94,12 +94,8 @@ module HTTP2
       @remote_window = connection.remote_settings.settings_initial_window_size
       @parent = parent
       @state  = state
-      @error  = false
-      @closed = false
-      @_method = @_content_length = @_status_code = @_trailers = nil
-      @_waiting_on_trailers = false
-      @received_data = false
-      @activated = false
+      @error = @_waiting_on_trailers = @received_data = @activated = false
+      @closed = @_method = @_content_length = @_status_code = @_trailers = nil
 
       on(:window) { |v| @remote_window = v }
       on(:local_window) { |v| @local_window_max_size = @local_window = v }
