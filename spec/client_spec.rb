@@ -80,13 +80,27 @@ RSpec.describe HTTP2::Client do
     let(:client) { Client.new }
     it "should reflect outgoing settings when ack is received" do
       expect(client.local_settings[:settings_header_table_size]).to eq 4096
-      client.settings(settings_header_table_size: 256)
+      client.settings(settings_header_table_size: 256, settings_initial_window_size: 100_000)
       expect(client.local_settings[:settings_header_table_size]).to eq 4096
+
+      stream = client.new_stream
+      stream.send headers_frame
+      expect(client.local_settings[:settings_initial_window_size]).to eq DEFAULT_FLOW_WINDOW
+      expect(client.local_window).to eq DEFAULT_FLOW_WINDOW
+      expect(stream.local_window).to eq DEFAULT_FLOW_WINDOW
 
       ack = { type: :settings, stream: 0, payload: [], flags: ACK }
       client << f.generate(ack)
 
       expect(client.local_settings[:settings_header_table_size]).to eq 256
+      expect(client.local_settings[:settings_initial_window_size]).to eq 100_000
+      expect(client.local_window).to eq 100_000
+      expect(stream.local_window).to eq 100_000
+    end
+
+    it "should raise error if server enables SETTINGS_ENABLE_PUSH" do
+      expect { client << f.generate(settings_frame.merge(payload: [[:settings_enable_push, 0]])) }.to_not raise_error
+      expect { client << f.generate(settings_frame.merge(payload: [[:settings_enable_push, 1]])) }.to raise_error(ProtocolError)
     end
   end
 
@@ -262,6 +276,50 @@ RSpec.describe HTTP2::Client do
 
       client << set_stream_id(f.generate(push_promise_frame), s.id)
     end
+
+    it "should raise error on PUSH_PROMISE when push is disabled" do
+      client = Client.new(settings_enable_push: 0)
+      client << f.generate(settings_frame)
+      s = client.new_stream
+      s.send headers_frame
+
+      expect do
+        client << set_stream_id(f.generate(push_promise_frame), s.id)
+      end.to raise_error(ProtocolError, /push promises are disabled/)
+    end
+
+    it "should raise error on PUSH_PROMISE against half-closed (remote) stream" do
+      s = client.new_stream
+      s.send headers_frame
+      client << f.generate(headers_frame.merge(stream: s.id, flags: END_HEADERS | END_STREAM,
+                                               payload: Compressor.new.encode(RESPONSE_HEADERS)))
+      expect(s.state).to eq :half_closed_remote
+
+      expect do
+        client << set_stream_id(f.generate(push_promise_frame), s.id)
+      end.to raise_error(ProtocolError)
+    end
+
+    it "should refuse PUSH_PROMISE exceeding the local stream limit" do
+      client = Client.new(settings_max_concurrent_streams: 2)
+      client << f.generate(settings_frame)
+      s = client.new_stream
+      s.send headers_frame
+
+      promises = []
+      client.on(:promise) { |stream| promises << stream }
+      client << set_stream_id(f.generate(push_promise_frame), s.id)
+      client << set_stream_id(f.generate(push_promise_frame.merge(promise_stream: 4)), s.id)
+
+      expect(client).to receive(:send) do |frame|
+        expect(frame[:type]).to eq :rst_stream
+        expect(frame[:stream]).to eq 6
+        expect(frame[:error]).to eq :refused_stream
+      end
+      client << set_stream_id(f.generate(push_promise_frame.merge(promise_stream: 6)), s.id)
+
+      expect(promises.map(&:id)).to eq [2, 4]
+    end
   end
 
   context "frames received after a local RST_STREAM" do
@@ -341,11 +399,21 @@ RSpec.describe HTTP2::Client do
       reset.send headers_frame
       reset.close(:cancel)
 
+      now = 10
+      recent_reset = client.new_stream
+      recent_reset.send headers_frame
+      recent_reset.close(:cancel)
+
       # recently closed streams are purged when another stream closes, after 15 seconds
       now = 16
       other = client.new_stream
       other.send headers_frame
       other.close(:cancel)
+
+      # streams closed less than 15 seconds ago are still tracked
+      expect do
+        client << f.generate(data_frame.merge(stream: recent_reset.id))
+      end.not_to raise_error
 
       expect do
         client << f.generate(data_frame.merge(stream: reset.id))

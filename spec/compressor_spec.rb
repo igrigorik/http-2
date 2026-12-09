@@ -277,6 +277,59 @@ RSpec.describe HTTP2::Header do
         cc.process(type: :changetablesize, value: 4096)
         expect { cc.process(name: 1, type: :indexed) }.not_to raise_error
       end
+
+      it "should reject table size update after adding entries to the table" do
+        cc.process(name: "x-custom", value: "random", type: :incremental)
+
+        expect { cc.process(type: :changetablesize, value: 1024) }.to raise_error(CompressionError, /after adding elements/)
+      end
+
+      it "should raise when indexed representation is past the dynamic table" do
+        expect do
+          cc.process(name: EncodingContext::STATIC_TABLE_SIZE, type: :indexed)
+        end.to raise_error(CompressionError, /Index too large/)
+      end
+
+      it "should raise on uppercase literal header names" do
+        expect do
+          cc.process(name: "X-Custom", value: "random", type: :noindex)
+        end.to raise_error(ProtocolError, /uppercase/)
+      end
+
+      unless defined?(RBS)
+        it "should raise on unknown representation type" do
+          expect do
+            cc.process(name: "x-custom", value: "random", type: :bogus)
+          end.to raise_error(CompressionError, /Invalid type/)
+        end
+      end
+    end
+
+    context "dup" do
+      it "should copy the dynamic table" do
+        cc.process(name: "x-custom", value: "random", type: :incremental)
+
+        other = cc.dup
+        expect(other.table).to eq cc.table
+        expect(other.current_table_size).to eq cc.current_table_size
+        expect(other.dereference(EncodingContext::STATIC_TABLE_SIZE)).to eq %w[x-custom random]
+
+        # does not share the dynamic table with the original
+        other.process(name: "x-custom", value: "other", type: :incremental)
+        other.process(name: "x-other", value: "value", type: :incremental)
+
+        expect(cc.table).to eq [%w[x-custom random]]
+        expect(other.table).to eq [%w[x-other value], %w[x-custom other], %w[x-custom random]]
+        expect(other.current_table_size).to eq(other.table.sum { |k, v| k.bytesize + v.bytesize + 32 })
+
+        # indexes the copied entries
+        cmds = []
+        other.encode([%w[x-other value], %w[x-custom random]]) { |cmd| cmds << cmd }
+        expect(cmds).to eq [
+          { name: EncodingContext::STATIC_TABLE_SIZE, type: :indexed },
+          { name: EncodingContext::STATIC_TABLE_SIZE + 2, type: :indexed }
+        ]
+      end
     end
 
     context "table size updates" do
@@ -350,6 +403,27 @@ RSpec.describe HTTP2::Header do
         yes_path = nil
         EncodingContext.new.encode([[":path", "/"]]) { |cmd| yes_path = cmd }
         expect(no_path).to eq(yes_path)
+      end
+
+      it "uses literals without indexing when indexing is disabled" do
+        cc = EncodingContext.new(Settings.new(index: :never))
+        cmds = []
+        cc.encode([%w[x-custom random]]) { |cmd| cmds << cmd }
+
+        expect(cmds).to eq [{ name: "x-custom", value: "random", type: :noindex }]
+        expect(cc.table).to be_empty
+      end
+
+      it "only references the static table when indexing is static" do
+        cc = EncodingContext.new(Settings.new(index: :static))
+        cmds = []
+        cc.encode([[":method", "GET"], %w[x-custom random], %w[x-custom random]]) { |cmd| cmds << cmd }
+
+        expect(cmds).to eq [
+          { name: 1, type: :indexed },
+          { name: "x-custom", value: "random", type: :noindex },
+          { name: "x-custom", value: "random", type: :noindex }
+        ]
       end
     end
   end

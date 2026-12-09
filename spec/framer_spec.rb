@@ -69,6 +69,20 @@ RSpec.describe HTTP2::Framer do
         f.common_header(frame, buffer: "".b)
       end.to raise_error(CompressionError, /too large/)
     end
+
+    it "should raise exception on negative frame size" do
+      expect do
+        frame[:length] = -1
+        f.common_header(frame, buffer: "".b)
+      end.to raise_error(CompressionError, /invalid/)
+    end
+
+    it "should raise exception on receiving frame larger than the local max frame size" do
+      f.remote_max_frame_size = 16_385
+      bytes = f.generate(type: :data, stream: 1, flags: 0, payload: "a" * 16_385)
+
+      expect { f.parse(bytes) }.to raise_error(ProtocolError, /payload too large/)
+    end
   end
 
   context "DATA" do
@@ -101,23 +115,24 @@ RSpec.describe HTTP2::Framer do
       bytes = f.generate(frame)
       expect(bytes).to eq [0, 0xc, 0x1, 0x5, 0x1, *"header-block".bytes].pack("CnCCNC*")
       expect(f.parse(bytes)).to eq frame
+
+      # with an optional stream priority
+      [[false, 0xf], [true, 0x8000000f]].each do |exclusive, dependency_bits|
+        priority_frame = frame.merge(length: 16, flags: END_HEADERS, dependency: 15, weight: 12, exclusive: exclusive)
+
+        bytes = f.generate(priority_frame)
+        expect(bytes).to eq [0, 0x11, 0x1, 0x24, 0x1, dependency_bits, 0xb, *"header-block".bytes].pack("CnCCNNCC*")
+        expect(f.parse(bytes)).to eq priority_frame
+      end
     end
 
-    it "should carry an optional stream priority" do
-      frame = {
-        length: 16,
-        type: :headers,
-        flags: END_HEADERS,
-        stream: 1,
-        dependency: 15,
-        weight: 12,
-        exclusive: false,
-        payload: "header-block"
-      }
-
-      bytes = f.generate(frame)
-      expect(bytes).to eq [0, 0x11, 0x1, 0x24, 0x1, 0xf, 0xb, *"header-block".bytes].pack("CnCCNNCC*")
-      expect(f.parse(bytes)).to eq frame
+    unless defined?(RBS)
+      # RBS detects missing priority parameters at runtime
+      it "should raise exception when not all priority parameters are given" do
+        expect do
+          f.generate(type: :headers, stream: 1, weight: 12, payload: "header-block")
+        end.to raise_error(CompressionError, /priority parameters/)
+      end
     end
   end
 
@@ -136,6 +151,21 @@ RSpec.describe HTTP2::Framer do
       expect(bytes).to eq [0, 0x5, 0x2, 0x0, 0x1, 0x8000000f, 0xb].pack("CnCCNNC")
       expect(f.parse(bytes)).to eq frame
     end
+
+    unless defined?(RBS)
+      # RBS detects missing priority parameters at runtime
+      it "should raise exception when not all priority parameters are given" do
+        expect do
+          f.generate(type: :priority, stream: 1, dependency: 15, weight: 12)
+        end.to raise_error(CompressionError, /priority parameters/)
+      end
+    end
+
+    it "should raise exception on receiving invalid payload length" do
+      bytes = [0, 0x4, 0x2, 0x0, 0x1, 0x8000000f].pack("CnCCNN")
+
+      expect { f.parse(bytes) }.to raise_error(FrameSizeError, /PRIORITY/)
+    end
   end
 
   context "RST_STREAM" do
@@ -150,6 +180,33 @@ RSpec.describe HTTP2::Framer do
       bytes = f.generate(frame)
       expect(bytes).to eq [0, 0x4, 0x3, 0x0, 0x1, 0x5].pack("CnCCNN")
       expect(f.parse(bytes)).to eq frame
+    end
+
+    it "should generate and parse unknown error codes" do
+      frame = {
+        length: 4,
+        type: :rst_stream,
+        stream: 1,
+        error: 0xff
+      }
+
+      bytes = f.generate(frame)
+      expect(bytes).to eq [0, 0x4, 0x3, 0x0, 0x1, 0xff].pack("CnCCNN")
+      expect(f.parse(bytes)).to eq frame
+    end
+
+    unless defined?(RBS)
+      it "should raise exception on sending unknown error" do
+        expect do
+          f.generate(type: :rst_stream, stream: 1, error: :bogus)
+        end.to raise_error(CompressionError, /Unknown error ID/)
+      end
+    end
+
+    it "should raise exception on receiving invalid payload length" do
+      bytes = [0, 0x5, 0x3, 0x0, 0x1, 0x5, 0x0].pack("CnCCNNC")
+
+      expect { f.parse(bytes) }.to raise_error(FrameSizeError, /RST_STREAM/)
     end
   end
 
@@ -337,6 +394,12 @@ RSpec.describe HTTP2::Framer do
 
       expect { f.generate(frame) }.to raise_error(CompressionError)
     end
+
+    it "should raise exception on receiving invalid payload length" do
+      bytes = [0, 0x5, 0x8, 0x0, 0x0, 0xa, 0x0].pack("CnCCNNC")
+
+      expect { f.parse(bytes) }.to raise_error(FrameSizeError, /WINDOW_UPDATE/)
+    end
   end
 
   context "CONTINUATION" do
@@ -375,6 +438,35 @@ RSpec.describe HTTP2::Framer do
       expect(bytes).to eq expected
       expect(f.parse(bytes)).to eq frame
     end
+
+    unless defined?(RBS)
+      # the altsvc_frame signature requires proto and host
+      it "should generate and parse bytes without proto and host" do
+        frame = {
+          length: 23,
+          type: :altsvc,
+          stream: 1,
+          max_age: 1_402_290_402,     # 4
+          port: 8080,                 # 2
+          origin: "www.example.com"   # 15
+        }
+        bytes = f.generate(frame)
+        expected = [0, 23, 0xa, 0, 1, 1_402_290_402, 8080].pack("CnCCNNn")
+        expected << [0, 0].pack("CC")
+        expected << [*"www.example.com".bytes].pack("C*")
+        expect(bytes).to eq expected
+        expect(f.parse(bytes)).to eq frame
+      end
+    end
+
+    it "should raise exception when proto or host are too long" do
+      expect do
+        f.generate(type: :altsvc, stream: 1, flags: 0, max_age: 0, port: 8080, proto: "a" * 256, host: "h2")
+      end.to raise_error(CompressionError, /Proto too long/)
+      expect do
+        f.generate(type: :altsvc, stream: 1, flags: 0, max_age: 0, port: 8080, proto: "h2", host: "a" * 256)
+      end.to raise_error(CompressionError, /Host too long/)
+    end
   end
 
   context "Padding" do
@@ -386,36 +478,30 @@ RSpec.describe HTTP2::Framer do
         payload: "example data"
       }
     end
-    %i[data headers push_promise].each do |type|
-      let(:type) { type }
-      if type == :push_promise
-        let(:frame) do
-          {
-            length: 12,
-            type: type,
-            stream: 1,
-            payload: "example data",
-            promise_stream: 2
-          }
-        end
-      end
-      [1, 256].each do |padlen|
-        context "generating #{type} frame padded #{padlen}" do
-          let(:normal) { f.generate(frame) }
-          let(:padded) { f.generate(frame.merge(padding: padlen)) }
-          it "should generate a frame with padding" do
-            expect(padded.bytesize).to eq normal.bytesize + padlen
-          end
-          it "should fill padded octets with zero" do
-            trailer_len = padlen - 1
-            expect(padded[-trailer_len, trailer_len]).to match(/\A\0*\z/)
-          end
-          it "should parse a frame with padding" do
-            expect(f.parse(padded)).to eq \
-              f.parse(normal).merge(padding: padlen)
-          end
-          it "should preserve payload" do
-            expect(f.parse(padded)[:payload]).to eq frame[:payload]
+    let(:type) { :data }
+    %i[data headers push_promise].each do |frame_type|
+      context "#{frame_type} frame" do
+        let(:type) { frame_type }
+        let(:frame) { super().merge(promise_stream: 2) } if frame_type == :push_promise
+
+        [1, 256].each do |padlen|
+          context "generating #{frame_type} frame padded #{padlen}" do
+            let(:normal) { f.generate(frame) }
+            let(:padded) { f.generate(frame.merge(padding: padlen)) }
+            it "should generate a frame with padding" do
+              expect(padded.bytesize).to eq normal.bytesize + padlen
+            end
+            it "should fill padded octets with zero" do
+              trailer_len = padlen - 1
+              expect(padded[-trailer_len, trailer_len]).to match(/\A\0*\z/)
+            end
+            it "should parse a frame with padding" do
+              expect(f.parse(padded)).to eq \
+                f.parse(normal).merge(padding: padlen)
+            end
+            it "should preserve payload" do
+              expect(f.parse(padded)[:payload]).to eq frame[:payload]
+            end
           end
         end
       end
@@ -435,6 +521,11 @@ RSpec.describe HTTP2::Framer do
         expect do
           f.generate(frame)
         end.to raise_error(CompressionError, /padding/i)
+      end
+      it "should raise error on trying to generate a frame type which does not support padding" do
+        expect do
+          f.generate(type: :continuation, stream: 1, flags: 0, payload: "example data", padding: 10)
+        end.to raise_error(CompressionError, /padding flag/i)
       end
     end
     context "parsing frames with invalid paddings" do
