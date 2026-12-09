@@ -19,6 +19,12 @@ RSpec.describe HTTP2::Connection do
     expect(conn.instance_variable_get(:@promised_stream_count)).to eq 0
   end
 
+  it "should raise error on connection frames received in an unexpected state" do
+    conn.instance_variable_set(:@state, :unknown)
+
+    expect { conn.__send__(:connection_management, ping_frame.merge(flags: 0)) }.to raise_error(ProtocolError)
+  end
+
   context "Headers pre/post processing" do
     let(:conn) do
       client = Client.new

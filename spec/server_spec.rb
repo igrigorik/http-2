@@ -109,6 +109,38 @@ RSpec.describe HTTP2::Server do
       end.to_not raise_error
     end
 
+    it "should wait for the complete connection header" do
+      srv << CONNECTION_PREFACE_MAGIC[0, 10]
+      expect(srv.state).to eq :waiting_magic
+
+      srv << CONNECTION_PREFACE_MAGIC[10..]
+      expect(srv.state).to eq :waiting_connection_preface
+    end
+
+    it "should raise error on invalid connection header of the expected size" do
+      expect { srv << ("x" * CONNECTION_PREFACE_MAGIC.bytesize) }.to raise_error(HandshakeError)
+    end
+
+    it "should raise error if first frame is not SETTINGS" do
+      srv << CONNECTION_PREFACE_MAGIC
+
+      expect { srv << f.generate(ping_frame) }.to raise_error(ProtocolError)
+    end
+
+    it "should raise error on invalid SETTINGS_ENABLE_PUSH value" do
+      srv << CONNECTION_PREFACE_MAGIC
+      expect { srv << f.generate(settings_frame.merge(payload: [[:settings_enable_push, 1]])) }.to_not raise_error
+      expect { srv << f.generate(settings_frame.merge(payload: [[:settings_enable_push, 2]])) }.to raise_error(ProtocolError)
+    end
+
+    it "should raise error on PUSH_PROMISE sent by the client" do
+      srv << CONNECTION_PREFACE_MAGIC
+      srv << f.generate(settings_frame)
+      srv << f.generate(headers_frame)
+
+      expect { srv << f.generate(push_promise_frame) }.to raise_error(ProtocolError, /clients cannot send PUSH_PROMISE/)
+    end
+
     it "should not raise an error on frame for a closed stream ID" do
       srv = Server.new
       srv << CONNECTION_PREFACE_MAGIC
@@ -186,6 +218,58 @@ RSpec.describe HTTP2::Server do
       srv << f.generate(goaway_frame)
       srv << f.generate(headers_frame.merge(stream: 3))
       expect(srv.active_stream_count).to eq 1
+    end
+
+    it "should not initialize idle stream on PRIORITY frame for an already used stream ID after GOAWAY" do
+      srv << CONNECTION_PREFACE_MAGIC
+      srv << f.generate(settings_frame)
+      srv << f.generate(headers_frame.merge(stream: 3))
+      srv.goaway
+
+      expect { srv << f.generate(priority_frame.merge(stream: 1)) }.to_not raise_error
+      expect(srv.instance_variable_get(:@streams).keys).to eq [3]
+    end
+
+    context "invalid HEADERS" do
+      before do
+        srv << CONNECTION_PREFACE_MAGIC
+        srv << f.generate(settings_frame)
+      end
+
+      it "should raise error on HEADERS with an even stream ID" do
+        expect { srv << f.generate(headers_frame.merge(stream: 2)) }.to raise_error(ProtocolError)
+      end
+
+      it "should raise error on HEADERS with a stream ID smaller than the previous one" do
+        srv << f.generate(headers_frame.merge(stream: 3))
+
+        expect { srv << f.generate(headers_frame) }.to raise_error(ProtocolError, /smaller than previous/)
+      end
+
+      it "should raise error on HEADERS for a stream depending on itself" do
+        headers = headers_frame.merge(weight: 20, dependency: 1, exclusive: false)
+
+        expect { srv << f.generate(headers) }.to raise_error(ProtocolError, /depend on itself/)
+      end
+
+      it "should raise error on HEADERS with missing pseudo-headers" do
+        headers = headers_frame.merge(payload: Compressor.new.encode([%w[:method GET], %w[a b]]))
+
+        expect { srv << f.generate(headers) }.to raise_error(ProtocolError, /invalid pseudo-headers/)
+      end
+
+      it "should raise error on HEADERS with an empty :path" do
+        # literal header field without indexing, indexed name (:path), empty value
+        payload = "\x04\x00".b + Compressor.new.encode(REQUEST_HEADERS.reject { |k, _| k == ":path" })
+
+        expect { srv << f.generate(headers_frame.merge(payload: payload)) }.to raise_error(ProtocolError, /path is empty/)
+      end
+
+      it "should raise error on HEADERS with an invalid content-length" do
+        headers = headers_frame.merge(payload: Compressor.new.encode([*REQUEST_HEADERS, %w[content-length abc]]))
+
+        expect { srv << f.generate(headers) }.to raise_error(InternalError)
+      end
     end
   end
 

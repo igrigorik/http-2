@@ -32,6 +32,20 @@ RSpec.shared_examples "a connection" do
       expect(frame[:flags]).to eq ACK
       expect(frame[:payload]).to eq []
     end
+
+    it "should raise error on invalid SETTINGS_INITIAL_WINDOW_SIZE" do
+      settings = settings_frame
+      settings[:payload] = [[:settings_initial_window_size, 0x80000000]]
+
+      expect { connected_conn << f.generate(settings) }.to raise_error(FlowControlError)
+    end
+
+    it "should raise error on invalid SETTINGS_MAX_FRAME_SIZE" do
+      settings = settings_frame
+      settings[:payload] = [[:settings_max_frame_size, 16_383]]
+
+      expect { connected_conn << f.generate(settings) }.to raise_error(ProtocolError, /settings_max_frame_size/)
+    end
   end
 
   context "flow control" do
@@ -222,6 +236,44 @@ RSpec.shared_examples "a connection" do
       end.to raise_error(ProtocolError)
     end
 
+    it "should raise error on PING with non-zero stream ID" do
+      expect do
+        connected_conn << set_stream_id(f.generate(ping_frame), 1)
+      end.to raise_error(ProtocolError)
+    end
+
+    it "should send GOAWAY when a stream is reset with a protocol error" do
+      sent = []
+      connected_conn.on(:frame_sent) { |frame| sent << frame[:type] }
+
+      stream = connected_conn.new_stream
+      stream.send headers_frame
+      stream.send rst_stream_frame.merge(error: :protocol_error)
+
+      expect(sent).to include(:rst_stream, :goaway)
+      expect(connected_conn).to be_closed
+    end
+
+    it "should raise error on frames received long after the connection was closed" do
+      now = 0
+      allow(Process).to receive(:clock_gettime).with(Process::CLOCK_MONOTONIC) { now }
+
+      connected_conn.goaway
+
+      now = 15
+      expect { connected_conn << f.generate(settings_frame) }.not_to raise_error
+
+      now = 16
+      expect { connected_conn << f.generate(settings_frame) }.to raise_error(ProtocolError)
+    end
+
+    it "should raise connection error on unexpected errors while processing frames" do
+      connected_conn.on(:frame_received) { raise "unexpected" }
+
+      expect { connected_conn << f.generate(ping_frame) }.to raise_error(ProtocolError, "unexpected")
+      expect(connected_conn).to be_closed
+    end
+
     it "should allow to change the frame size" do
       buffer = []
       conn.on(:frame) do |bytes|
@@ -330,6 +382,37 @@ RSpec.shared_examples "a connection" do
       #   weight: 20, dependency: 0, exclusive: false
       # )
     end
+
+    it "should raise error on PRIORITY frame for idle stream depending on itself" do
+      expect do
+        connected_conn << f.generate(priority_frame.merge(dependency: 1))
+      end.to raise_error(ProtocolError, /depend on itself/)
+    end
+
+    it "should raise error on WINDOW_UPDATE frame for idle stream" do
+      expect do
+        connected_conn << f.generate(window_update_frame.merge(stream: 1))
+      end.to raise_error(ProtocolError, /WINDOW_UPDATE on idle stream/)
+    end
+
+    it "should raise error on RST_STREAM frame for idle stream" do
+      expect do
+        connected_conn << f.generate(rst_stream_frame)
+      end.to raise_error(ProtocolError, /RST_STREAM on idle stream/)
+    end
+
+    it "should ignore RST_STREAM and WINDOW_UPDATE frames for recently closed streams" do
+      stream = connected_conn.new_stream
+      stream.send headers_frame.merge(flags: END_HEADERS | END_STREAM)
+      stream.receive headers_frame.merge(flags: END_HEADERS | END_STREAM)
+      expect(stream).to be_closed
+
+      expect do
+        connected_conn << f.generate(rst_stream_frame.merge(stream: stream.id))
+        connected_conn << f.generate(window_update_frame.merge(stream: stream.id))
+      end.to_not raise_error
+      expect(connected_conn).not_to be_closed
+    end
   end
 
   context "framing" do
@@ -381,6 +464,33 @@ RSpec.shared_examples "a connection" do
       conn << f.generate(headers)
       (frame_types - [continuation_frame]).each do |frame|
         expect { conn << f.generate(frame) }.to raise_error(ProtocolError)
+      end
+    end
+
+    it "should ignore frames of unknown type" do
+      bytes = f.generate(ping_frame)
+      bytes.setbyte(3, 42) # unknown frame type
+
+      expect(conn).not_to receive(:send)
+      expect { conn << bytes }.to_not raise_error
+      expect(conn).not_to be_closed
+    end
+
+    it "should raise error on frames of unknown type in the middle of a header block" do
+      headers = headers_frame
+      headers[:flags] = 0
+      bytes = f.generate(ping_frame)
+      bytes.setbyte(3, 42) # unknown frame type
+
+      conn << f.generate(headers)
+      expect { conn << bytes }.to raise_error(ProtocolError)
+    end
+
+    unless defined?(RBS)
+      it "should raise compression error when headers can't be encoded" do
+        stream = conn.new_stream
+
+        expect { stream.headers([["x-custom", 1]]) }.to raise_error(CompressionError)
       end
     end
 
