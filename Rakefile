@@ -41,26 +41,39 @@ class BadgeFormatter
     @output = output || $stdout
   end
 
+  BADGES = {
+    "total" => [:line, "total"],
+    "branch" => [:branch, "branch"]
+  }.freeze
+
   def format(result)
-    min_thresholds = SimpleCov.minimum_coverage
-    covered_percent = result.source_files.covered_percent.round(0)
-    color =
-      if min_thresholds.any?
-        if SimpleCov::CoverageViolations.minimum_overall(result, SimpleCov.minimum_coverage).any?
-          "#ff0000"
-        else
-          "#ffffcc" # green
-        end
-      else
-        "#808080"
-      end
-    image = RepoSmallBadge::Image.new(
-      {
-        output_path: SimpleCov.coverage_dir,
-        value_color: color
-      }
-    )
-    image.badge("total", "total", "#{covered_percent}%")
+    BADGES.each do |name, (criterion, title)|
+      stats = result.coverage_statistics[criterion]
+      next unless stats
+
+      # a new image per badge, as images accumulate svg content
+      image = RepoSmallBadge::Image.new(
+        {
+          output_path: SimpleCov.coverage_dir,
+          value_color: badge_color(result, criterion)
+        }
+      )
+      image.badge(name, title, "#{stats.percent.round(0)}%")
+    end
+  end
+
+  private
+
+  def badge_color(result, criterion)
+    thresholds = SimpleCov.minimum_coverage.slice(criterion)
+
+    return "#808080" if thresholds.empty?
+
+    if SimpleCov::CoverageViolations.minimum_overall(result, thresholds).any?
+      "#ff0000"
+    else
+      "#ffffcc" # green
+    end
   end
 end
 
