@@ -341,26 +341,20 @@ module HTTP2
 
             # if PUSH parent is recently closed, RST_STREAM the push
             if @streams_recently_closed[stream_id]
+              # An endpoint might receive a PUSH_PROMISE frame after it sends
+              # RST_STREAM.  PUSH_PROMISE causes a stream to become "reserved".
+              # The RST_STREAM does not cancel any promised stream.  Therefore, if
+              # promised streams are not desired, a RST_STREAM can be used to
+              # close any of those streams.
+              # We can either (a) 'resurrect' the parent, or (b) RST_STREAM
+              # ... sticking with (b), might need to revisit later.
               send(type: :rst_stream, stream: pid, error: :refused_stream)
               return
             end
 
             connection_error(msg: "missing parent ID") if parent.nil?
 
-            unless STREAM_OPEN_STATES.include?(parent.state)
-              # An endpoint might receive a PUSH_PROMISE frame after it sends
-              # RST_STREAM.  PUSH_PROMISE causes a stream to become "reserved".
-              # The RST_STREAM does not cancel any promised stream.  Therefore, if
-              # promised streams are not desired, a RST_STREAM can be used to
-              # close any of those streams.
-              if parent.closed == :local_rst
-                # We can either (a) 'resurrect' the parent, or (b) RST_STREAM
-                # ... sticking with (b), might need to revisit later.
-                send(type: :rst_stream, stream: pid, error: :refused_stream)
-              else
-                connection_error
-              end
-            end
+            connection_error unless STREAM_OPEN_STATES.include?(parent.state)
 
             _verify_pseudo_headers(frame, REQUEST_MANDATORY_HEADERS)
             verify_stream_order(pid)
