@@ -311,13 +311,24 @@ RSpec.describe HTTP2::Header do
 
         other = cc.dup
         expect(other.table).to eq cc.table
+        expect(other.current_table_size).to eq cc.current_table_size
         expect(other.dereference(EncodingContext::STATIC_TABLE_SIZE)).to eq %w[x-custom random]
 
         # does not share the dynamic table with the original
         other.process(name: "x-custom", value: "other", type: :incremental)
+        other.process(name: "x-other", value: "value", type: :incremental)
 
         expect(cc.table).to eq [%w[x-custom random]]
-        expect(other.table).to eq [%w[x-custom other], %w[x-custom random]]
+        expect(other.table).to eq [%w[x-other value], %w[x-custom other], %w[x-custom random]]
+        expect(other.current_table_size).to eq(other.table.sum { |k, v| k.bytesize + v.bytesize + 32 })
+
+        # indexes the copied entries
+        cmds = []
+        other.encode([%w[x-other value], %w[x-custom random]]) { |cmd| cmds << cmd }
+        expect(cmds).to eq [
+          { name: EncodingContext::STATIC_TABLE_SIZE, type: :indexed },
+          { name: EncodingContext::STATIC_TABLE_SIZE + 2, type: :indexed }
+        ]
       end
     end
 

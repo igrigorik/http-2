@@ -123,11 +123,13 @@ module HTTP2
       def dup
         other = EncodingContext.new(@settings)
         t = @table
-        tbf = @table_by_field.transform_values(&:dup)
+        tbf = Hash.new { |hs, k| hs[k] = [] }
+        @table_by_field.each { |field, entries| tbf[field] = entries.dup }
         unshifts = @unshifts
         l = @limit
         ml = @max_size_limit
         lml = @lowest_max_size_limit
+        cts = @current_table_size
         other.instance_eval do
           @table = t.dup # shallow copy
           @table_by_field = tbf
@@ -135,6 +137,7 @@ module HTTP2
           @limit = l
           @max_size_limit = ml
           @lowest_max_size_limit = lml
+          @current_table_size = cts
         end
         other
       end
