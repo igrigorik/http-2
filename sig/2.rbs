@@ -48,7 +48,7 @@ module HTTP2
   # # HEADERS
   type headers_frame_props = {
     type: :headers, payload: Enumerable[header_pair] | String,
-    ?method: Symbol, ?trailer: Array[String], ?content_length: Integer, ?padding: Integer
+    ?method: String, ?status: Integer, ?trailer: Array[String], ?content_length: Integer, ?padding: Integer
   }
   type headers_frame = common_frame & headers_frame_props
 
@@ -62,7 +62,7 @@ module HTTP2
   type data_frame = common_frame & data_frame_props
 
   # # PUSH_PROMISE
-  type push_promise_frame_props = { promise_stream: Integer, ?length: Integer, ?method: Symbol, ?trailer: Array[String], ?content_length: Integer, payload: Enumerable[header_pair] | String, ?padding: Integer }
+  type push_promise_frame_props = { promise_stream: Integer, ?length: Integer, ?method: String, ?trailer: Array[String], ?content_length: Integer, payload: Enumerable[header_pair] | String, ?padding: Integer }
 
   type push_promise_frame = common_frame & push_promise_frame_props
 
