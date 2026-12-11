@@ -1,3 +1,9 @@
+## 1.3.2
+
+### Bugfixes
+
+Fix rbs signatures for frame records which carry a :method (should be typed as "String")
+
 ## 1.3.1
 
 ### Bugfixes
