@@ -1,5 +1,7 @@
 .idea/
 Gemfile.lock
+rbs_collection.lock.yaml
+.gem_rbs_collection/
 *.gem
 spec/hpack-test-case
 /coverage/
