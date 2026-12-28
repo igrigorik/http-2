@@ -90,6 +90,6 @@ module HTTP2
 
     alias error stream_error
 
-    def manage_state: (stream_frame_props frame) { () -> void } -> void
+    def manage_state: (frame frame) { () -> void } -> void
   end
 end
