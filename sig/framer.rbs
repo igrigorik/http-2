@@ -10,9 +10,9 @@ module HTTP2
 
     MAX_WINDOWINC: Integer
 
-    FRAME_TYPES: Hash[Symbol, Integer]
+    FRAME_TYPES: Hash[frame_type, Integer]
 
-    FRAME_TYPES_BY_NAME: Array[Symbol]
+    FRAME_TYPES_BY_NAME: Hash[Integer, frame_type]
 
     FRAME_TYPES_WITH_PADDING: Array[Symbol]
 
@@ -45,7 +45,7 @@ module HTTP2
 
     def common_header: (frame, buffer: String) -> String
 
-    def read_common_header: (String buf) -> (common_frame | { length: Integer })
+    def read_common_header: (String buf) -> (frame_header | { length: Integer })
 
     def read_common_frame: (String) -> frame
 
