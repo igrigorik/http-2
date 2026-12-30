@@ -9,7 +9,7 @@ gem "rake", require: false
 group :development do
   gem "pry"
   gem "pry-byebug", platform: :mri
-  if RUBY_VERSION >= "3.0.0"
+  if RUBY_VERSION >= "3.2.0"
     gem "rubocop"
     gem "rubocop-minitest"
     gem "rubocop-on-rbs"

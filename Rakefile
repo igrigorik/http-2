@@ -163,7 +163,6 @@ task :h2spec do
 end
 
 default_tasks = %i[spec]
-default_tasks << :rubocop if defined?(RuboCop) && RUBY_ENGINE == "ruby"
 default_tasks += %i[prepare_hpack hpack h2spec_install h2spec] if ENV.key?("CI")
 task default: default_tasks
 task all: default_tasks
