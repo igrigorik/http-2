@@ -24,6 +24,7 @@ group :test do
     gem "minitest", "~> 5.0"
   end
   gem "minitest-reporters"
+  gem "timecop"
 end
 
 if RUBY_VERSION >= "3.2.0"

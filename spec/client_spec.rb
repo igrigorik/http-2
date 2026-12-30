@@ -395,19 +395,18 @@ describe HTTP2::Client do
     end
 
     it "should stop tracking the reset stream once it is no longer recently closed" do
-      now = 0
-      Process.stub(:clock_gettime, ->(_clock) { now }) do
+      Timecop.freeze do
         reset = client.new_stream
         reset.send headers_frame
         reset.close(:cancel)
 
-        now = 10
+        Timecop.freeze(10) # 10s from now
         recent_reset = client.new_stream
         recent_reset.send headers_frame
         recent_reset.close(:cancel)
 
         # recently closed streams are purged when another stream closes, after 15 seconds
-        now = 16
+        Timecop.freeze(6) # 6s later, 16s in total
         other = client.new_stream
         other.send headers_frame
         other.close(:cancel)

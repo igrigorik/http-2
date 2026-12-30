@@ -260,14 +260,13 @@ CONNECTION_EXAMPLES = proc do
     end
 
     it "should raise error on frames received long after the connection was closed" do
-      now = 0
-      Process.stub(:clock_gettime, ->(_clock) { now }) do
+      Timecop.freeze do
         connected_conn.goaway
 
-        now = 15
+        Timecop.freeze(15) # 15s from now
         connected_conn << f.generate(settings_frame)
 
-        now = 16
+        Timecop.freeze(1) # 1s later, 16s in total
         assert_raises(ProtocolError) { connected_conn << f.generate(settings_frame) }
       end
     end
