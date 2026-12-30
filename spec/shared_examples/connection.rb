@@ -263,10 +263,10 @@ CONNECTION_EXAMPLES = proc do
       Timecop.freeze do
         connected_conn.goaway
 
-        Timecop.freeze(15) # 15s from now
+        Timecop.freeze(10) # 10s from now
         connected_conn << f.generate(settings_frame)
 
-        Timecop.freeze(1) # 1s later, 16s in total
+        Timecop.freeze(6) # 6s later, 16s in total
         assert_raises(ProtocolError) { connected_conn << f.generate(settings_frame) }
       end
     end
