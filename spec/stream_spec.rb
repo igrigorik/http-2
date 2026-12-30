@@ -819,6 +819,17 @@ RSpec.describe HTTP2::Stream do
     end
   end
 
+  context "client receiving a response to HEAD" do
+    it "should accept a response announcing content-length without DATA" do
+      stream.send headers_frame.merge(flags: END_HEADERS | END_STREAM)
+
+      expect do
+        stream.receive headers_frame.merge(flags: END_HEADERS | END_STREAM, payload: RESPONSE_HEADERS + [%w[content-length 4]],
+                                           status: 200, content_length: 4)
+      end.to_not raise_error
+    end
+  end
+
   context "trailers" do
     let(:announce_trailers) do
       headers_frame.merge(payload: RESPONSE_HEADERS + [%w[trailer grpc-status]], status: 200, trailer: ["grpc-status"])

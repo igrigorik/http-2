@@ -167,6 +167,8 @@ module HTTP2
         emit(frame_type, frame) if !frame[:origin] || frame[:origin].empty?
       end
 
+      verify_content_length_consumed(frame)
+
       complete_transition(frame)
     end
     alias << receive
@@ -183,6 +185,13 @@ module HTTP2
         @_trailers&.delete(field)
       end
       stream_error(:protocol_error, msg: "didn't receive all expected trailer headers") if @_trailers&.any?
+    end
+
+    # A request which ends with less data than announced in its content-length is malformed (RFC 9113, 8.1.1).
+    def verify_content_length_consumed(frame)
+      return unless @_method && @_content_length&.positive? && end_stream?(frame)
+
+      stream_error(:protocol_error, msg: "received less data than what was defined in content-length")
     end
 
     def calculate_content_length(data_length)

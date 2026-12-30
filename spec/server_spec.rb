@@ -328,6 +328,42 @@ RSpec.describe HTTP2::Server do
       end.to raise_error(ProtocolError, /pseudo-header received in trailers/)
     end
 
+    context "request content-length" do
+      let(:comp) { Compressor.new }
+      let(:srv) do
+        srv = Server.new
+        srv << CONNECTION_PREFACE_MAGIC
+        srv << f.generate(settings_frame)
+        srv
+      end
+
+      def request(content_length, flags: END_HEADERS)
+        headers_frame.merge(payload: comp.encode(REQUEST_HEADERS + [["content-length", content_length.to_s]]), flags: flags)
+      end
+
+      it "should raise error on a request ending without any of the announced DATA" do
+        expect do
+          srv << f.generate(request(100, flags: END_HEADERS | END_STREAM))
+        end.to raise_error(ProtocolError, /less data than/)
+      end
+
+      it "should raise error on a request ending with less DATA than announced" do
+        srv << f.generate(request(100))
+        expect do
+          srv << f.generate(data_frame.merge(payload: "abc", flags: END_STREAM))
+        end.to raise_error(ProtocolError, /less data than/)
+      end
+
+      it "should accept a request ending with exactly the announced DATA" do
+        srv << f.generate(request(3))
+        expect { srv << f.generate(data_frame.merge(payload: "abc", flags: END_STREAM)) }.not_to raise_error
+      end
+
+      it "should accept a request with content-length 0 and no DATA" do
+        expect { srv << f.generate(request(0, flags: END_HEADERS | END_STREAM)) }.not_to raise_error
+      end
+    end
+
     it "should process connection management frames after GOAWAY" do
       srv << CONNECTION_PREFACE_MAGIC
       srv << f.generate(settings_frame)

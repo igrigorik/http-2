@@ -36,6 +36,8 @@ module HTTP2
 
     def verify_trailers: (headers_frame frame) -> void
 
+    def verify_content_length_consumed: (stream_frame_props frame) -> void
+
     def calculate_content_length: (Integer?) -> void
 
     def send: (stream_frame_props frame) -> void
