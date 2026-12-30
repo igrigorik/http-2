@@ -17,7 +17,13 @@ group :development do
 end
 
 group :test do
-  gem "rspec"
+  if RUBY_VERSION >= "3.2.0"
+    gem "minitest"
+    gem "minitest-mock"
+  else
+    gem "minitest", "~> 5.0"
+  end
+  gem "minitest-reporters"
 end
 
 if RUBY_VERSION >= "3.2.0"

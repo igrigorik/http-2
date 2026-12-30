@@ -10,8 +10,13 @@ if ENV.key?("CI") && RUBY_VERSION >= "3.2.0"
   end
 end
 
-RSpec.configure(&:disable_monkey_patching!)
-RSpec::Expectations.configuration.warn_about_potential_false_positives = false
+require "minitest/autorun"
+require "minitest/mock"
+require "minitest/reporters"
+reporters = [Minitest::Reporters::DefaultReporter.new]
+# JUnit XML, consumable by GitHub Actions test-report tooling
+reporters << Minitest::Reporters::JUnitReporter.new("reports") if ENV.key?("CI")
+Minitest::Reporters.use! reporters
 
 require "json"
 

@@ -2,44 +2,44 @@
 
 require "helper"
 
-RSpec.describe HTTP2::Header do
+describe HTTP2::Header do
   let(:c) { Compressor.new }
   let(:d) { Decompressor.new }
 
-  context "literal representation" do
-    context "integer" do
+  describe "literal representation" do
+    describe "integer" do
       it "should encode 10 using a 5-bit prefix" do
         buf = c.integer(10, 5, buffer: "".b)
-        expect(buf).to eq [10].pack("C")
-        expect(d.integer(buf, 5)).to eq 10
+        assert_equal [10].pack("C"), buf
+        assert_equal 10, d.integer(buf, 5)
       end
 
       it "should encode 10 using a 0-bit prefix" do
         buf = c.integer(10, 0, buffer: "".b)
-        expect(buf).to eq [10].pack("C")
-        expect(d.integer(buf, 0)).to eq 10
+        assert_equal [10].pack("C"), buf
+        assert_equal 10, d.integer(buf, 0)
       end
 
       it "should encode 1337 using a 5-bit prefix" do
         buf = c.integer(1337, 5, buffer: "".b)
-        expect(buf).to eq [31, 128 + 26, 10].pack("C*")
-        expect(d.integer(buf, 5)).to eq 1337
+        assert_equal [31, 128 + 26, 10].pack("C*"), buf
+        assert_equal 1337, d.integer(buf, 5)
       end
 
       it "should encode 1337 using a 0-bit prefix" do
         buf = c.integer(1337, 0, buffer: "".b)
-        expect(buf).to eq [128 + 57, 10].pack("C*")
-        expect(d.integer(buf, 0)).to eq 1337
+        assert_equal [128 + 57, 10].pack("C*"), buf
+        assert_equal 1337, d.integer(buf, 0)
       end
 
       it "should fail to decode integers over 32 bit" do
         over32bit_int = 4_294_967_296 # next after max 32bit int
         buf = c.integer(over32bit_int, 0, buffer: "".b)
-        expect { d.integer(buf, 0) }.to raise_error(CompressionError)
+        assert_raises(CompressionError) { d.integer(buf, 0) }
       end
     end
 
-    context "string" do
+    describe "string" do
       [
         ["with huffman",    :always, 0x80],
         ["without huffman", :never,  0]
@@ -55,147 +55,147 @@ RSpec.describe HTTP2::Header do
             # NOTE: don't put this new in before{} because of test case shuffling
             c = Compressor.new(Settings.new(huffman: option))
             str = c.string(plain)
-            expect(str.getbyte(0) & 0x80).to eq msb
+            assert_equal msb, str.getbyte(0) & 0x80
 
             buf = str + trailer
-            expect(d.string(buf)).to eq plain
-            expect(buf).to eq trailer
+            assert_equal plain, d.string(buf)
+            assert_equal trailer, buf
           end
         end
       end
-      context "choosing shorter representation" do
+      describe "choosing shorter representation" do
         [["日本語", :plain],
          ["200", :huffman],
          ["xq", :plain]].each do |string, choice|
           it "should return #{choice} representation" do
             c = Compressor.new(Settings.new(huffman: :shorter))
             wire = c.string(string)
-            expect(wire.getbyte(0) & 0x80).to eq(choice == :plain ? 0 : 0x80)
+            assert_equal choice == :plain ? 0 : 0x80, wire.getbyte(0) & 0x80
           end
         end
       end
     end
   end
 
-  context "header representation" do
+  describe "header representation" do
     it "should handle indexed representation" do
       h = { name: 10, type: :indexed }
       wire = c.header(h)
-      expect(wire.getbyte(0) & 0x80).to eq 0x80
-      expect(wire.getbyte(0) & 0x7f).to eq h[:name] + 1
-      expect(d.header(wire)).to eq h
+      assert_equal 0x80, wire.getbyte(0) & 0x80
+      assert_equal h[:name] + 1, wire.getbyte(0) & 0x7f
+      assert_equal h, d.header(wire)
     end
     it "should raise when decoding indexed representation with index zero" do
       h = { name: 10, type: :indexed }
       wire = c.header(h)
       wire[0] = 0x80.chr(Encoding::BINARY)
-      expect { d.header(wire) }.to raise_error CompressionError
+      assert_raises(CompressionError) { d.header(wire) }
     end
 
-    context "literal w/o indexing representation" do
+    describe "literal w/o indexing representation" do
       it "should handle indexed header" do
         h = { name: 10, value: "my-value", type: :noindex }
         wire = c.header(h)
-        expect(wire.getbyte(0) & 0xf0).to eq 0x0
-        expect(wire.getbyte(0) & 0x0f).to eq h[:name] + 1
-        expect(d.header(wire)).to eq h
+        assert_equal 0x0, wire.getbyte(0) & 0xf0
+        assert_equal h[:name] + 1, wire.getbyte(0) & 0x0f
+        assert_equal h, d.header(wire)
       end
 
       it "should handle literal header" do
         h = { name: "x-custom", value: "my-value", type: :noindex }
         wire = c.header(h)
-        expect(wire.getbyte(0) & 0xf0).to eq 0x0
-        expect(wire.getbyte(0) & 0x0f).to eq 0
-        expect(d.header(wire)).to eq h
+        assert_equal 0x0, wire.getbyte(0) & 0xf0
+        assert_equal 0, wire.getbyte(0) & 0x0f
+        assert_equal h, d.header(wire)
       end
     end
 
-    context "literal w/ incremental indexing" do
+    describe "literal w/ incremental indexing" do
       it "should handle indexed header" do
         h = { name: 10, value: "my-value", type: :incremental }
         wire = c.header(h)
-        expect(wire.getbyte(0) & 0xc0).to eq 0x40
-        expect(wire.getbyte(0) & 0x3f).to eq h[:name] + 1
-        expect(d.header(wire)).to eq h
+        assert_equal 0x40, wire.getbyte(0) & 0xc0
+        assert_equal h[:name] + 1, wire.getbyte(0) & 0x3f
+        assert_equal h, d.header(wire)
       end
 
       it "should handle literal header" do
         h = { name: "x-custom", value: "my-value", type: :incremental }
         wire = c.header(h)
-        expect(wire.getbyte(0) & 0xc0).to eq 0x40
-        expect(wire.getbyte(0) & 0x3f).to eq 0
-        expect(d.header(wire)).to eq h
+        assert_equal 0x40, wire.getbyte(0) & 0xc0
+        assert_equal 0, wire.getbyte(0) & 0x3f
+        assert_equal h, d.header(wire)
       end
     end
 
-    context "literal never indexed" do
+    describe "literal never indexed" do
       it "should handle indexed header" do
         h = { name: 10, value: "my-value", type: :neverindexed }
         wire = c.header(h)
-        expect(wire.getbyte(0) & 0xf0).to eq 0x10
-        expect(wire.getbyte(0) & 0x0f).to eq h[:name] + 1
-        expect(d.header(wire)).to eq h
+        assert_equal 0x10, wire.getbyte(0) & 0xf0
+        assert_equal h[:name] + 1, wire.getbyte(0) & 0x0f
+        assert_equal h, d.header(wire)
       end
 
       it "should handle literal header" do
         h = { name: "x-custom", value: "my-value", type: :neverindexed }
         wire = c.header(h)
-        expect(wire.getbyte(0) & 0xf0).to eq 0x10
-        expect(wire.getbyte(0) & 0x0f).to eq 0
-        expect(d.header(wire)).to eq h
+        assert_equal 0x10, wire.getbyte(0) & 0xf0
+        assert_equal 0, wire.getbyte(0) & 0x0f
+        assert_equal h, d.header(wire)
       end
     end
   end
 
-  context "shared compression context" do
+  describe "shared compression context" do
     let(:cc) { EncodingContext.new }
 
     it "should be initialized with empty headers" do
-      expect(cc.table).to be_empty
+      assert_empty cc.table
     end
 
-    context "processing" do
+    describe "processing" do
       [
         ["no indexing", :noindex],
         ["never indexed", :neverindexed]
       ].each do |desc, type|
-        context desc.to_s do
+        describe desc.to_s do
           it "should process indexed header with literal value" do
             original_table = cc.table
 
             emit = cc.process(name: 4, value: "/path", type: type)
-            expect(emit).to eq [":path", "/path"]
-            expect(cc.table).to eq original_table
+            assert_equal [":path", "/path"], emit
+            assert_equal original_table, cc.table
           end
 
           it "should process literal header with literal value" do
             original_table = cc.table
 
             emit = cc.process(name: "x-custom", value: "random", type: type)
-            expect(emit).to eq %w[x-custom random]
-            expect(cc.table).to eq original_table
+            assert_equal %w[x-custom random], emit
+            assert_equal original_table, cc.table
           end
         end
       end
 
-      context "incremental indexing" do
+      describe "incremental indexing" do
         it "should process indexed header with literal value" do
           original_table = cc.table.dup
 
           emit = cc.process(name: 4, value: "/path", type: :incremental)
-          expect(emit).to eq [":path", "/path"]
-          expect(cc.table - original_table).to eq [[":path", "/path"]]
+          assert_equal [":path", "/path"], emit
+          assert_equal [[":path", "/path"]], cc.table - original_table
         end
 
         it "should process literal header with literal value" do
           original_table = cc.table.dup
 
           cc.process(name: "x-custom", value: "random", type: :incremental)
-          expect(cc.table - original_table).to eq [%w[x-custom random]]
+          assert_equal [%w[x-custom random]], cc.table - original_table
         end
       end
 
-      context "size bounds" do
+      describe "size bounds" do
         it "should drop headers from end of table" do
           cc = EncodingContext.new(Settings.new(table_size: 2048))
           cc.process(name: "test1", value: "1" * 1024, type: :incremental)
@@ -208,8 +208,8 @@ RSpec.describe HTTP2::Header do
                      value: "a" * (2048 - original_size),
                      type: :incremental)
 
-          expect(cc.table.first[0]).to eq "x-custom"
-          expect(cc.table.size).to eq original_table.size # number of entries
+          assert_equal "x-custom", cc.table.first[0]
+          assert_equal original_table.size, cc.table.size # number of entries
         end
       end
 
@@ -223,7 +223,7 @@ RSpec.describe HTTP2::Header do
 
         cc.process(h)
         cc.process(e.merge(type: :incremental))
-        expect(cc.table).to be_empty
+        assert_empty cc.table
       end
 
       it "should shrink table if set smaller size" do
@@ -234,22 +234,22 @@ RSpec.describe HTTP2::Header do
         end
 
         cc.process(type: :changetablesize, value: 1500)
-        expect(cc.table.size).to be 1
-        expect(cc.table.first[0]).to eq "test2"
+        assert_same 1, cc.table.size
+        assert_equal "test2", cc.table.first[0]
       end
 
       it "should reject table size update if exceed limit" do
         cc = EncodingContext.new(Settings.new(table_size: 4096))
 
-        expect { cc.process(type: :changetablesize, value: 150_000_000) }.to raise_error(CompressionError)
+        assert_raises(CompressionError) { cc.process(type: :changetablesize, value: 150_000_000) }
       end
 
       it "should accept table size update up to increased maximum" do
         cc = EncodingContext.new(Settings.new(table_size: 4096))
         cc.max_table_size = 8192
 
-        expect { cc.process(type: :changetablesize, value: 8192) }.not_to raise_error
-        expect { cc.process(type: :changetablesize, value: 8193) }.to raise_error(CompressionError)
+        cc.process(type: :changetablesize, value: 8192)
+        assert_raises(CompressionError) { cc.process(type: :changetablesize, value: 8193) }
       end
 
       it "should not change table size when maximum is reduced" do
@@ -257,14 +257,14 @@ RSpec.describe HTTP2::Header do
         cc.process(name: "test1", value: "1" * 1024, type: :incremental)
         cc.max_table_size = 0
 
-        expect(cc.table.size).to eq 1
+        assert_equal 1, cc.table.size
       end
 
       it "should require table size update when maximum is reduced below table size" do
         cc = EncodingContext.new
         cc.max_table_size = 256
 
-        expect { cc.process(name: 1, type: :indexed) }.to raise_error(CompressionError)
+        assert_raises(CompressionError) { cc.process(name: 1, type: :indexed) }
       end
 
       it "should require smallest maximum when maximum is reduced and increased" do
@@ -273,7 +273,7 @@ RSpec.describe HTTP2::Header do
         cc.max_table_size = 4096
 
         cc.process(type: :changetablesize, value: 1024)
-        expect { cc.process(name: 1, type: :indexed) }.to raise_error(CompressionError)
+        assert_raises(CompressionError) { cc.process(name: 1, type: :indexed) }
 
         cc = EncodingContext.new
         cc.max_table_size = 256
@@ -281,64 +281,68 @@ RSpec.describe HTTP2::Header do
 
         cc.process(type: :changetablesize, value: 256)
         cc.process(type: :changetablesize, value: 4096)
-        expect { cc.process(name: 1, type: :indexed) }.not_to raise_error
+        cc.process(name: 1, type: :indexed)
       end
 
       it "should reject table size update after adding entries to the table" do
         cc.process(name: "x-custom", value: "random", type: :incremental)
 
-        expect { cc.process(type: :changetablesize, value: 1024) }.to raise_error(CompressionError, /after adding elements/)
+        err = assert_raises(CompressionError) { cc.process(type: :changetablesize, value: 1024) }
+        assert_match(/after adding elements/, err.message)
       end
 
       it "should raise when indexed representation is past the dynamic table" do
-        expect do
+        err = assert_raises(CompressionError) do
           cc.process(name: EncodingContext::STATIC_TABLE_SIZE, type: :indexed)
-        end.to raise_error(CompressionError, /Index too large/)
+        end
+        assert_match(/Index too large/, err.message)
       end
 
       it "should raise on uppercase literal header names" do
-        expect do
+        err = assert_raises(ProtocolError) do
           cc.process(name: "X-Custom", value: "random", type: :noindex)
-        end.to raise_error(ProtocolError, /uppercase/)
+        end
+        assert_match(/uppercase/, err.message)
       end
 
       unless defined?(RBS)
         it "should raise on unknown representation type" do
-          expect do
+          err = assert_raises(CompressionError) do
             cc.process(name: "x-custom", value: "random", type: :bogus)
-          end.to raise_error(CompressionError, /Invalid type/)
+          end
+          assert_match(/Invalid type/, err.message)
         end
       end
     end
 
-    context "dup" do
+    describe "dup" do
       it "should copy the dynamic table" do
         cc.process(name: "x-custom", value: "random", type: :incremental)
 
         other = cc.dup
-        expect(other.table).to eq cc.table
-        expect(other.current_table_size).to eq cc.current_table_size
-        expect(other.dereference(EncodingContext::STATIC_TABLE_SIZE)).to eq %w[x-custom random]
+        assert_equal cc.table, other.table
+        assert_equal cc.current_table_size, other.current_table_size
+        assert_equal %w[x-custom random], other.dereference(EncodingContext::STATIC_TABLE_SIZE)
 
         # does not share the dynamic table with the original
         other.process(name: "x-custom", value: "other", type: :incremental)
         other.process(name: "x-other", value: "value", type: :incremental)
 
-        expect(cc.table).to eq [%w[x-custom random]]
-        expect(other.table).to eq [%w[x-other value], %w[x-custom other], %w[x-custom random]]
-        expect(other.current_table_size).to eq(other.table.sum { |k, v| k.bytesize + v.bytesize + 32 })
+        assert_equal [%w[x-custom random]], cc.table
+        assert_equal [%w[x-other value], %w[x-custom other], %w[x-custom random]], other.table
+        assert_equal other.table.sum { |k, v| k.bytesize + v.bytesize + 32 }, other.current_table_size
 
         # indexes the copied entries
         cmds = []
         other.encode([%w[x-other value], %w[x-custom random]]) { |cmd| cmds << cmd }
-        expect(cmds).to eq [
+        assert_equal [
           { name: EncodingContext::STATIC_TABLE_SIZE, type: :indexed },
           { name: EncodingContext::STATIC_TABLE_SIZE + 2, type: :indexed }
-        ]
+        ], cmds
       end
     end
 
-    context "table size updates" do
+    describe "table size updates" do
       def updates(buffer)
         cmds = []
         dc = Decompressor.new
@@ -352,34 +356,34 @@ RSpec.describe HTTP2::Header do
       end
 
       it "should not emit table size update without changes" do
-        expect(updates(c.encode(REQUEST_HEADERS))).to be_empty
+        assert_empty updates(c.encode(REQUEST_HEADERS))
       end
 
       it "should emit table size update in the next header block after maximum is reduced" do
         c.max_table_size = 256
 
-        expect(updates(c.encode(REQUEST_HEADERS))).to eq [256]
-        expect(updates(c.encode(REQUEST_HEADERS))).to be_empty
+        assert_equal [256], updates(c.encode(REQUEST_HEADERS))
+        assert_empty updates(c.encode(REQUEST_HEADERS))
       end
 
       it "should emit smallest and final table size when maximum is reduced and increased" do
         c.max_table_size = 256
         c.max_table_size = 1024
 
-        expect(updates(c.encode(REQUEST_HEADERS))).to eq [256, 1024]
+        assert_equal [256, 1024], updates(c.encode(REQUEST_HEADERS))
       end
 
       it "should emit smallest table size when maximum is reduced and restored" do
         c.max_table_size = 256
         c.max_table_size = 4096
 
-        expect(updates(c.encode(REQUEST_HEADERS))).to eq [256, 4096]
+        assert_equal [256, 4096], updates(c.encode(REQUEST_HEADERS))
       end
 
       it "should not grow table above own table size" do
         c.max_table_size = 65_536
 
-        expect(updates(c.encode(REQUEST_HEADERS))).to be_empty
+        assert_empty updates(c.encode(REQUEST_HEADERS))
       end
 
       it "should keep decoder in sync" do
@@ -387,20 +391,20 @@ RSpec.describe HTTP2::Header do
         c.max_table_size = 0
 
         3.times do
-          expect(d.decode(c.encode(REQUEST_HEADERS))).to eq REQUEST_HEADERS
+          assert_equal REQUEST_HEADERS, d.decode(c.encode(REQUEST_HEADERS))
         end
-        expect(d.instance_eval { @cc.table }).to be_empty
+        assert_empty(d.instance_eval { @cc.table })
       end
     end
 
-    context "encode" do
+    describe "encode" do
       it "downcases the field" do
         uppercase_cmd = nil
         EncodingContext.new.encode([%w[Content-Length 5]]) { |cmd| uppercase_cmd = cmd }
         lowercase_cmd = nil
         EncodingContext.new.encode([%w[content-Length 5]]) { |cmd| lowercase_cmd = cmd }
 
-        expect(uppercase_cmd).to eq(lowercase_cmd)
+        assert_equal lowercase_cmd, uppercase_cmd
       end
 
       it "fills :path if empty" do
@@ -408,7 +412,7 @@ RSpec.describe HTTP2::Header do
         EncodingContext.new.encode([[":path", ""]]) { |cmd| no_path = cmd }
         yes_path = nil
         EncodingContext.new.encode([[":path", "/"]]) { |cmd| yes_path = cmd }
-        expect(no_path).to eq(yes_path)
+        assert_equal yes_path, no_path
       end
 
       it "uses literals without indexing when indexing is disabled" do
@@ -416,8 +420,8 @@ RSpec.describe HTTP2::Header do
         cmds = []
         cc.encode([%w[x-custom random]]) { |cmd| cmds << cmd }
 
-        expect(cmds).to eq [{ name: "x-custom", value: "random", type: :noindex }]
-        expect(cc.table).to be_empty
+        assert_equal [{ name: "x-custom", value: "random", type: :noindex }], cmds
+        assert_empty cc.table
       end
 
       it "only references the static table when indexing is static" do
@@ -425,11 +429,11 @@ RSpec.describe HTTP2::Header do
         cmds = []
         cc.encode([[":method", "GET"], %w[x-custom random], %w[x-custom random]]) { |cmd| cmds << cmd }
 
-        expect(cmds).to eq [
+        assert_equal [
           { name: 1, type: :indexed },
           { name: "x-custom", value: "random", type: :noindex },
           { name: "x-custom", value: "random", type: :noindex }
-        ]
+        ], cmds
       end
     end
   end
@@ -723,43 +727,43 @@ RSpec.describe HTTP2::Header do
       ] }
   ]
 
-  context "decode" do
+  describe "decode" do
     spec_examples.each do |ex|
-      context "spec example #{ex[:title]}" do
+      describe "spec example #{ex[:title]}" do
         ex[:streams].size.times do |nth|
-          context "request #{nth + 1}" do
+          describe "request #{nth + 1}" do
             let(:dc) { Decompressor.new(Settings.new(table_size: ex[:table_size])) }
             before do
               (0...nth).each do |i|
                 bytes = [ex[:streams][i][:wire].delete(" \n")].pack("H*")
                 if ex[:streams][i][:has_bad_headers]
-                  expect { dc.decode(bytes) }.to raise_error ProtocolError
+                  assert_raises(ProtocolError) { dc.decode(bytes) }
                 else
                   dc.decode(bytes)
                 end
+              end
+              unless ex[:streams][nth][:has_bad_headers]
+                bytes = [ex[:streams][nth][:wire].delete(" \n")].pack("H*")
+                @emitted = dc.decode(bytes)
               end
             end
             if ex[:streams][nth][:has_bad_headers]
               it "should raise CompressionError" do
                 bytes = [ex[:streams][nth][:wire].delete(" \n")].pack("H*")
-                expect { dc.decode(bytes) }.to raise_error ProtocolError
+                assert_raises(ProtocolError) { dc.decode(bytes) }
               end
             else
-              let!(:emitted) do
-                bytes = [ex[:streams][nth][:wire].delete(" \n")].pack("H*")
-                dc.decode(bytes)
-              end
               it "should emit expected headers" do
                 # partitioned compare
                 pseudo_headers, headers = ex[:streams][nth][:emitted].partition { |f, _| f.start_with? ":" }
                 partitioned_headers = pseudo_headers + headers
-                expect(emitted).to eq partitioned_headers
+                assert_equal partitioned_headers, @emitted
               end
               it "should update header table" do
-                expect(dc.instance_eval { @cc.table }).to eq ex[:streams][nth][:table]
+                assert_equal(ex[:streams][nth][:table], dc.instance_eval { @cc.table })
               end
               it "should compute header table size" do
-                expect(dc.instance_eval { @cc.current_table_size }).to eq ex[:streams][nth][:table_size]
+                assert_equal(ex[:streams][nth][:table_size], dc.instance_eval { @cc.current_table_size })
               end
             end
           end
@@ -768,13 +772,13 @@ RSpec.describe HTTP2::Header do
     end
   end
 
-  context "encode" do
+  describe "encode" do
     spec_examples.each do |ex|
       next if ex[:bypass_encoder]
 
-      context "spec example #{ex[:title]}" do
+      describe "spec example #{ex[:title]}" do
         ex[:streams].size.times do |nth|
-          context "request #{nth + 1}" do
+          describe "request #{nth + 1}" do
             let(:cc) do
               Compressor.new(Settings.new(table_size: ex[:table_size], huffman: ex[:huffman]))
             end
@@ -795,16 +799,16 @@ RSpec.describe HTTP2::Header do
               end
             end
             it "should emit expected bytes on wire" do
-              expect(subject.unpack1("H*")).to eq ex[:streams][nth][:wire].delete(" \n")
+              assert_equal ex[:streams][nth][:wire].delete(" \n"), subject.unpack1("H*")
             end
             unless ex[:streams][nth][:has_bad_headers]
               it "should update header table" do
                 subject
-                expect(cc.instance_eval { @cc.table }).to eq ex[:streams][nth][:table]
+                assert_equal(ex[:streams][nth][:table], cc.instance_eval { @cc.table })
               end
               it "should compute header table size" do
                 subject
-                expect(cc.instance_eval { @cc.current_table_size }).to eq ex[:streams][nth][:table_size]
+                assert_equal(ex[:streams][nth][:table_size], cc.instance_eval { @cc.current_table_size })
               end
             end
           end

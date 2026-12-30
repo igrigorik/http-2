@@ -9,14 +9,18 @@ require_relative "tasks/generate_huffman_table"
 
 RUBY_MAJOR_MINOR = RUBY_VERSION.split(".").first(2).join(".")
 
-require "rspec/core/rake_task"
-RSpec::Core::RakeTask.new(:spec) do |t|
-  t.exclude_pattern = "./spec/hpack_test_spec.rb"
+require "rake/testtask"
+Rake::TestTask.new(:spec) do |t|
+  t.libs << "spec"
+  t.test_files = FileList["spec/**/*_spec.rb"].exclude("spec/hpack_test_spec.rb")
+  t.warning = false
 end
 
-RSpec::Core::RakeTask.new(:hpack) do |t|
+Rake::TestTask.new(:hpack) do |t|
   ENV["RUBYOPT"] = nil # disable RBS, without this the time to run these balloons to >10m!
-  t.pattern = "./spec/hpack_test_spec.rb"
+  t.libs << "spec"
+  t.test_files = FileList["spec/hpack_test_spec.rb"]
+  t.warning = false
 end
 
 task :prepare_hpack do

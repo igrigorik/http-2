@@ -2,7 +2,7 @@
 
 require "helper"
 
-RSpec.describe HTTP2::Emitter do
+describe HTTP2::Emitter do
   class Worker
     include Emitter
 
@@ -17,8 +17,8 @@ RSpec.describe HTTP2::Emitter do
   end
 
   it "should raise error on missing callback" do
-    expect { w.on(:a) {} }.to_not raise_error
-    expect { w.on(:a) }.to raise_error
+    w.on(:a) {}
+    assert_raises(ArgumentError) { w.on(:a) }
   end
 
   it "should allow multiple callbacks on single event" do
@@ -27,7 +27,7 @@ RSpec.describe HTTP2::Emitter do
     w.on(:a) { cnt += 1 }
     w.emit(:a)
 
-    expect(cnt).to eq 2
+    assert_equal 2, cnt
   end
 
   it "should execute callback with optional args" do
@@ -35,7 +35,7 @@ RSpec.describe HTTP2::Emitter do
     w.on(:a) { |a| args = a }
     w.emit(:a, 123)
 
-    expect(args).to eq 123
+    assert_equal 123, args
   end
 
   it "should pass emitted callbacks to listeners" do
@@ -44,11 +44,11 @@ RSpec.describe HTTP2::Emitter do
     w.once(:a) { |&block| block.call }
     w.emit(:a) { cnt += 1 }
 
-    expect(cnt).to eq 2
+    assert_equal 2, cnt
   end
 
   it "should allow events with no callbacks" do
-    expect { w.emit(:missing) }.to_not raise_error
+    w.emit(:missing)
   end
 
   it "should execute callback exactly once" do
@@ -58,6 +58,6 @@ RSpec.describe HTTP2::Emitter do
     w.emit(:a)
     w.emit(:a)
 
-    expect(cnt).to eq 3
+    assert_equal 3, cnt
   end
 end

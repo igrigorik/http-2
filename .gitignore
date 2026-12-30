@@ -5,3 +5,4 @@ rbs_collection.lock.yaml
 *.gem
 spec/hpack-test-case
 /coverage/
+/reports/

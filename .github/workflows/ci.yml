@@ -56,6 +56,12 @@ jobs:
             export RBS_TEST_TARGET="HTTP2*"
           fi
           bundle exec rake
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-${{matrix.ruby}}
+          path: reports/
       - name: Upload coverage
         uses: actions/upload-artifact@v4
         with:

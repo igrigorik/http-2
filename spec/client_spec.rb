@@ -3,7 +3,7 @@
 require "helper"
 require "shared_examples/connection"
 
-RSpec.describe HTTP2::Client do
+describe HTTP2::Client do
   include FrameHelpers
 
   let(:f) { Framer.new }
@@ -13,33 +13,35 @@ RSpec.describe HTTP2::Client do
     client
   end
 
-  it_behaves_like "a connection" do
+  describe "a connection" do
+    class_exec(&CONNECTION_EXAMPLES)
+    let(:conn) { Client.new }
     let(:connected_conn) { client }
   end
 
-  context "initialization and settings" do
+  describe "initialization and settings" do
     let(:client) { Client.new }
     it "should raise error if first frame is not settings" do
       (frame_types - [settings_frame]).each do |frame|
         conn = Client.new
-        expect { conn << f.generate(frame) }.to raise_error(ProtocolError)
-        expect(conn).to be_closed
+        assert_raises(ProtocolError) { conn << f.generate(frame) }
+        assert_predicate conn, :closed?
       end
     end
 
     it "should not raise error if first frame is SETTINGS" do
-      expect { client << f.generate(settings_frame) }.to_not raise_error
-      expect(client.state).to eq :connected
-      expect(client).to_not be_closed
+      client << f.generate(settings_frame)
+      assert_equal :connected, client.state
+      refute_predicate client, :closed?
     end
 
     it "should raise error if SETTINGS stream != 0" do
       frame = set_stream_id(f.generate(settings_frame), 0x1)
-      expect { client << frame }.to raise_error(ProtocolError)
+      assert_raises(ProtocolError) { client << frame }
     end
 
     it "should return odd stream IDs" do
-      expect(client.new_stream.id).not_to be_even
+      refute_predicate client.new_stream.id, :even?
     end
 
     it "should emit connection header and SETTINGS on new client connection" do
@@ -47,8 +49,8 @@ RSpec.describe HTTP2::Client do
       client.on(:frame) { |bytes| frames << bytes }
       client.ping("12345678")
 
-      expect(frames[0]).to eq CONNECTION_PREFACE_MAGIC
-      expect(f.parse(frames[1])[:type]).to eq :settings
+      assert_equal CONNECTION_PREFACE_MAGIC, frames[0]
+      assert_equal :settings, f.parse(frames[1])[:type]
     end
 
     it "should initialize client with custom connection settings" do
@@ -59,8 +61,8 @@ RSpec.describe HTTP2::Client do
       client.ping("12345678")
 
       frame = f.parse(frames[1])
-      expect(frame[:type]).to eq :settings
-      expect(frame[:payload]).to include([:settings_max_concurrent_streams, 200])
+      assert_equal :settings, frame[:type]
+      assert_includes frame[:payload], [:settings_max_concurrent_streams, 200]
     end
 
     it "should initialize client when receiving server settings before sending ack" do
@@ -68,43 +70,43 @@ RSpec.describe HTTP2::Client do
       client.on(:frame) { |bytes| frames << bytes }
       client << f.generate(settings_frame)
 
-      expect(frames[0]).to eq CONNECTION_PREFACE_MAGIC
-      expect(f.parse(frames[1])[:type]).to eq :settings
+      assert_equal CONNECTION_PREFACE_MAGIC, frames[0]
+      assert_equal :settings, f.parse(frames[1])[:type]
       ack_frame = f.parse(frames[2])
-      expect(ack_frame[:type]).to eq :settings
-      expect(ack_frame[:flags]).to be_anybits(ACK)
+      assert_equal :settings, ack_frame[:type]
+      assert ack_frame[:flags].anybits?(ACK)
     end
   end
 
-  context "settings synchronization" do
+  describe "settings synchronization" do
     let(:client) { Client.new }
     it "should reflect outgoing settings when ack is received" do
-      expect(client.local_settings[:settings_header_table_size]).to eq 4096
+      assert_equal 4096, client.local_settings[:settings_header_table_size]
       client.settings(settings_header_table_size: 256, settings_initial_window_size: 100_000)
-      expect(client.local_settings[:settings_header_table_size]).to eq 4096
+      assert_equal 4096, client.local_settings[:settings_header_table_size]
 
       stream = client.new_stream
       stream.send headers_frame
-      expect(client.local_settings[:settings_initial_window_size]).to eq DEFAULT_FLOW_WINDOW
-      expect(client.local_window).to eq DEFAULT_FLOW_WINDOW
-      expect(stream.local_window).to eq DEFAULT_FLOW_WINDOW
+      assert_equal DEFAULT_FLOW_WINDOW, client.local_settings[:settings_initial_window_size]
+      assert_equal DEFAULT_FLOW_WINDOW, client.local_window
+      assert_equal DEFAULT_FLOW_WINDOW, stream.local_window
 
       ack = { type: :settings, stream: 0, payload: [], flags: ACK }
       client << f.generate(ack)
 
-      expect(client.local_settings[:settings_header_table_size]).to eq 256
-      expect(client.local_settings[:settings_initial_window_size]).to eq 100_000
-      expect(client.local_window).to eq 100_000
-      expect(stream.local_window).to eq 100_000
+      assert_equal 256, client.local_settings[:settings_header_table_size]
+      assert_equal 100_000, client.local_settings[:settings_initial_window_size]
+      assert_equal 100_000, client.local_window
+      assert_equal 100_000, stream.local_window
     end
 
     it "should raise error if server enables SETTINGS_ENABLE_PUSH" do
-      expect { client << f.generate(settings_frame.merge(payload: [[:settings_enable_push, 0]])) }.to_not raise_error
-      expect { client << f.generate(settings_frame.merge(payload: [[:settings_enable_push, 1]])) }.to raise_error(ProtocolError)
+      client << f.generate(settings_frame.merge(payload: [[:settings_enable_push, 0]]))
+      assert_raises(ProtocolError) { client << f.generate(settings_frame.merge(payload: [[:settings_enable_push, 1]])) }
     end
   end
 
-  context "header table size" do
+  describe "header table size" do
     def sent_headers(conn)
       frames = []
       conn.on(:frame) { |bytes| frames << f.parse(bytes) }
@@ -131,12 +133,12 @@ RSpec.describe HTTP2::Client do
       end
 
       # Dynamic table size update to 0.
-      expect(headers[0][:payload].getbyte(0)).to eq 0x20
-      expect(headers[1][:payload].getbyte(0)).not_to eq 0x20
+      assert_equal 0x20, headers[0][:payload].getbyte(0)
+      refute_equal 0x20, headers[1][:payload].getbyte(0)
 
       peer = Decompressor.new
       peer.max_table_size = 0
-      headers.each { |frame| expect(peer.decode(frame[:payload])).to eq REQUEST_HEADERS }
+      headers.each { |frame| assert_equal REQUEST_HEADERS, peer.decode(frame[:payload]) }
     end
 
     it "should keep own table size when remote SETTINGS_HEADER_TABLE_SIZE is larger" do
@@ -153,7 +155,7 @@ RSpec.describe HTTP2::Client do
       end
 
       headers.zip(extra).each do |frame, h|
-        expect(peer.decode(frame[:payload]).last(2)).to eq h
+        assert_equal h, peer.decode(frame[:payload]).last(2)
       end
     end
 
@@ -163,7 +165,7 @@ RSpec.describe HTTP2::Client do
       stream = client.new_stream
       stream.headers(REQUEST_HEADERS, end_stream: true)
       client << f.generate(type: :settings, stream: 0, payload: [], flags: ACK)
-      expect(client.local_settings[:settings_header_table_size]).to eq 256
+      assert_equal 256, client.local_settings[:settings_header_table_size]
 
       peer = Compressor.new
       peer.max_table_size = 256
@@ -171,7 +173,7 @@ RSpec.describe HTTP2::Client do
       stream.on(:headers) { |h| received = h }
       client << response_headers(stream, peer.encode(RESPONSE_HEADERS + [%w[x-app shared]]))
 
-      expect(received).to eq RESPONSE_HEADERS + [%w[x-app shared]]
+      assert_equal RESPONSE_HEADERS + [%w[x-app shared]], received
     end
 
     it "should reject header blocks without a table size update after local SETTINGS_HEADER_TABLE_SIZE reduction" do
@@ -182,57 +184,60 @@ RSpec.describe HTTP2::Client do
       client << f.generate(type: :settings, stream: 0, payload: [], flags: ACK)
 
       payload = Compressor.new.encode(RESPONSE_HEADERS)
-      expect { client << response_headers(stream, payload) }.to raise_error(CompressionError)
+      assert_raises(CompressionError) { client << response_headers(stream, payload) }
     end
   end
 
-  context "upgrade" do
+  describe "upgrade" do
     it "fails when client has already created streams" do
       client.new_stream
-      expect { client.upgrade }.to raise_error(HTTP2::Error::ProtocolError)
+      assert_raises(HTTP2::Error::ProtocolError) { client.upgrade }
     end
 
     it "sends the preface" do
-      expect(client).to receive(:send_connection_preface)
-      client.upgrade
+      called = false
+      client.stub(:send_connection_preface, -> { called = true }) do
+        client.upgrade
+      end
+      assert called
     end
 
     it "initializes the first stream in the half-closed state" do
       stream = client.upgrade
-      expect(stream.state).to be(:half_closed_local)
+      assert_same :half_closed_local, stream.state
     end
   end
 
-  context "push" do
+  describe "push" do
     it "should disallow client initiated push" do
-      expect do
+      assert_raises(NoMethodError) do
         client.promise({}) {}
-      end.to raise_error(NoMethodError)
+      end
     end
 
     unless defined?(RBS)
       # RBS detects type unsafety at runtime
       it "should raise error on PUSH_PROMISE against stream 0" do
-        expect do
+        assert_raises(ProtocolError) do
           client << set_stream_id(f.generate(push_promise_frame), 0)
-        end.to raise_error(ProtocolError)
+        end
       end
     end
 
     it "should raise error on PUSH_PROMISE against bogus stream" do
-      expect do
+      assert_raises(ProtocolError) do
         client << set_stream_id(f.generate(push_promise_frame), 31_415)
-      end.to raise_error(ProtocolError)
+      end
     end
 
     it "should raise error on PUSH_PROMISE against non-idle stream" do
-      expect do
+      assert_raises(ProtocolError) do
         s = client.new_stream
         s.send headers_frame
 
         client << set_stream_id(f.generate(push_promise_frame), s.id)
         client << set_stream_id(f.generate(push_promise_frame), s.id)
-      end.to raise_error(ProtocolError)
+      end
     end
 
     it "should emit stream object for received PUSH_PROMISE" do
@@ -243,8 +248,8 @@ RSpec.describe HTTP2::Client do
       client.on(:promise) { |stream| promise = stream }
       client << set_stream_id(f.generate(push_promise_frame), s.id)
 
-      expect(promise.id).to eq 2
-      expect(promise.state).to eq :reserved_remote
+      assert_equal 2, promise.id
+      assert_equal :reserved_remote, promise.state
     end
 
     it "should emit promise headers for received PUSH_PROMISE" do
@@ -259,7 +264,7 @@ RSpec.describe HTTP2::Client do
       end
       client << set_stream_id(f.generate(push_promise_frame), s.id)
 
-      expect(header).to be_a(Array)
+      assert_kind_of Array, header
       # expect(header).to eq([%w(a b)])
     end
 
@@ -268,13 +273,13 @@ RSpec.describe HTTP2::Client do
       s.send headers_frame
       s.close
 
-      allow(client).to receive(:send)
-      expect(client).to receive(:send) do |frame|
-        expect(frame[:type]).to eq :rst_stream
-        expect(frame[:stream]).to eq 2
+      frames = []
+      client.stub(:send, ->(frame) { frames << frame }) do
+        client << set_stream_id(f.generate(push_promise_frame), s.id)
       end
 
-      client << set_stream_id(f.generate(push_promise_frame), s.id)
+      assert_equal :rst_stream, frames.first[:type]
+      assert_equal 2, frames.first[:stream]
     end
 
     it "should raise error on PUSH_PROMISE when push is disabled" do
@@ -283,9 +288,10 @@ RSpec.describe HTTP2::Client do
       s = client.new_stream
       s.send headers_frame
 
-      expect do
+      err = assert_raises(ProtocolError) do
         client << set_stream_id(f.generate(push_promise_frame), s.id)
-      end.to raise_error(ProtocolError, /push promises are disabled/)
+      end
+      assert_match(/push promises are disabled/, err.message)
     end
 
     it "should raise error on PUSH_PROMISE against half-closed (remote) stream" do
@@ -293,11 +299,11 @@ RSpec.describe HTTP2::Client do
       s.send headers_frame
       client << f.generate(headers_frame.merge(stream: s.id, flags: END_HEADERS | END_STREAM,
                                                payload: Compressor.new.encode(RESPONSE_HEADERS)))
-      expect(s.state).to eq :half_closed_remote
+      assert_equal :half_closed_remote, s.state
 
-      expect do
+      assert_raises(ProtocolError) do
         client << set_stream_id(f.generate(push_promise_frame), s.id)
-      end.to raise_error(ProtocolError)
+      end
     end
 
     it "should refuse PUSH_PROMISE exceeding the local stream limit" do
@@ -311,41 +317,41 @@ RSpec.describe HTTP2::Client do
       client << set_stream_id(f.generate(push_promise_frame), s.id)
       client << set_stream_id(f.generate(push_promise_frame.merge(promise_stream: 4)), s.id)
 
-      expect(client).to receive(:send) do |frame|
-        expect(frame[:type]).to eq :rst_stream
-        expect(frame[:stream]).to eq 6
-        expect(frame[:error]).to eq :refused_stream
+      frames = []
+      client.stub(:send, ->(frame) { frames << frame }) do
+        client << set_stream_id(f.generate(push_promise_frame.merge(promise_stream: 6)), s.id)
       end
-      client << set_stream_id(f.generate(push_promise_frame.merge(promise_stream: 6)), s.id)
+      assert_equal 1, frames.size
+      assert_equal :rst_stream, frames.first[:type]
+      assert_equal 6, frames.first[:stream]
+      assert_equal :refused_stream, frames.first[:error]
 
-      expect(promises.map(&:id)).to eq [2, 4]
+      assert_equal [2, 4], promises.map(&:id)
     end
   end
 
-  context "frames received after a local RST_STREAM" do
+  describe "frames received after a local RST_STREAM" do
     it "should ignore in-flight DATA frames without closing the connection" do
       stream = client.new_stream
       stream.send headers_frame
       stream.close(:cancel)
-      expect(stream.closed).to eq :local_rst
+      assert_equal :local_rst, stream.closed
 
       received = []
       stream.on(:data) { |chunk| received << chunk }
       sent = []
       client.on(:frame_sent) { |frame| sent << frame[:type] }
 
-      expect do
-        client << f.generate(data_frame.merge(stream: stream.id, flags: 0))
-        client << f.generate(data_frame.merge(stream: stream.id))
-      end.not_to raise_error
+      client << f.generate(data_frame.merge(stream: stream.id, flags: 0))
+      client << f.generate(data_frame.merge(stream: stream.id))
 
-      expect(received).to be_empty
-      expect(sent).not_to include(:goaway)
-      expect(client.state).to eq :connected
+      assert_empty received
+      refute_includes sent, :goaway
+      assert_equal :connected, client.state
 
       # other streams are unaffected
       other = client.new_stream
-      expect { other.send headers_frame }.not_to raise_error
+      other.send headers_frame
     end
 
     it "should ignore in-flight HEADERS (i.e. trailers) without closing the connection" do
@@ -357,13 +363,11 @@ RSpec.describe HTTP2::Client do
       received = []
       stream.on(:headers) { |headers| received << headers }
 
-      expect do
-        trailers = Compressor.new.encode([%w[grpc-status 1]])
-        client << f.generate(headers_frame.merge(stream: stream.id, flags: END_HEADERS | END_STREAM, payload: trailers))
-      end.not_to raise_error
+      trailers = Compressor.new.encode([%w[grpc-status 1]])
+      client << f.generate(headers_frame.merge(stream: stream.id, flags: END_HEADERS | END_STREAM, payload: trailers))
 
-      expect(received).to be_empty
-      expect(client.state).to eq :connected
+      assert_empty received
+      assert_equal :connected, client.state
     end
 
     it "should count ignored DATA towards the connection flow-control window" do
@@ -372,9 +376,10 @@ RSpec.describe HTTP2::Client do
       stream.close(:cancel)
 
       payload = "x" * 1024
-      expect do
-        client << f.generate(data_frame.merge(stream: stream.id, flags: 0, payload: payload))
-      end.to change(client, :local_window).by(-payload.bytesize)
+      local_window = client.local_window
+      size = payload.bytesize # Framer#generate mutates the payload
+      client << f.generate(data_frame.merge(stream: stream.id, flags: 0, payload: payload))
+      assert_equal local_window - size, client.local_window
     end
 
     it "should ignore in-flight DATA exceeding the stream content-length" do
@@ -385,44 +390,40 @@ RSpec.describe HTTP2::Client do
       client << f.generate(data_frame.merge(stream: stream.id, flags: 0, payload: "ab"))
       stream.close(:cancel)
 
-      expect do
-        client << f.generate(data_frame.merge(stream: stream.id, flags: 0, payload: "cdefgh"))
-      end.not_to raise_error
-      expect(client.state).to eq :connected
+      client << f.generate(data_frame.merge(stream: stream.id, flags: 0, payload: "cdefgh"))
+      assert_equal :connected, client.state
     end
 
     it "should stop tracking the reset stream once it is no longer recently closed" do
       now = 0
-      allow(Process).to receive(:clock_gettime).with(Process::CLOCK_MONOTONIC) { now }
+      Process.stub(:clock_gettime, ->(_clock) { now }) do
+        reset = client.new_stream
+        reset.send headers_frame
+        reset.close(:cancel)
 
-      reset = client.new_stream
-      reset.send headers_frame
-      reset.close(:cancel)
+        now = 10
+        recent_reset = client.new_stream
+        recent_reset.send headers_frame
+        recent_reset.close(:cancel)
 
-      now = 10
-      recent_reset = client.new_stream
-      recent_reset.send headers_frame
-      recent_reset.close(:cancel)
+        # recently closed streams are purged when another stream closes, after 15 seconds
+        now = 16
+        other = client.new_stream
+        other.send headers_frame
+        other.close(:cancel)
 
-      # recently closed streams are purged when another stream closes, after 15 seconds
-      now = 16
-      other = client.new_stream
-      other.send headers_frame
-      other.close(:cancel)
-
-      # streams closed less than 15 seconds ago are still tracked
-      expect do
+        # streams closed less than 15 seconds ago are still tracked
         client << f.generate(data_frame.merge(stream: recent_reset.id))
-      end.not_to raise_error
 
-      expect do
-        client << f.generate(data_frame.merge(stream: reset.id))
-      end.to raise_error(ProtocolError)
+        assert_raises(ProtocolError) do
+          client << f.generate(data_frame.merge(stream: reset.id))
+        end
+      end
     end
   end
 
-  context "alt-svc" do
-    context "received in the connection" do
+  describe "alt-svc" do
+    describe "received in the connection" do
       it "should emit :altsvc when receiving one" do
         client << f.generate(settings_frame)
         frame = nil
@@ -430,7 +431,7 @@ RSpec.describe HTTP2::Client do
           frame = f
         end
         client << f.generate(altsvc_frame)
-        expect(frame).to be_a(Hash)
+        assert_kind_of Hash, frame
       end
       it "should not emit :altsvc when the frame when contains no host" do
         client << f.generate(settings_frame)
@@ -440,10 +441,10 @@ RSpec.describe HTTP2::Client do
         end
 
         client << f.generate(altsvc_frame.merge(origin: nil))
-        expect(frame).to be_nil
+        assert_nil frame
       end
     end
-    context "received in a stream" do
+    describe "received in a stream" do
       it "should emit :altsvc" do
         s = client.new_stream
         s.send headers_frame
@@ -453,7 +454,7 @@ RSpec.describe HTTP2::Client do
 
         client << set_stream_id(f.generate(altsvc_frame.merge(origin: nil)), s.id)
 
-        expect(frame).to be_a(Hash)
+        assert_kind_of Hash, frame
       end
       it "should not emit :alt_svc when the frame when contains a origin" do
         s = client.new_stream
@@ -464,14 +465,14 @@ RSpec.describe HTTP2::Client do
 
         client << set_stream_id(f.generate(altsvc_frame), s.id)
 
-        expect(frame).to be_nil
+        assert_nil frame
       end
     end
   end
 
-  context "origin" do
+  describe "origin" do
     let(:orig_frame) { origin_frame.merge(payload: %w[https://www.google.com https://www.youtube.com]) }
-    context "received in the connection" do
+    describe "received in the connection" do
       it "should emit :origin when receiving one" do
         client << f.generate(settings_frame)
         origins = []
@@ -479,10 +480,10 @@ RSpec.describe HTTP2::Client do
           origins << origin
         end
         client << f.generate(orig_frame)
-        expect(origins).to include("https://www.google.com")
-        expect(origins).to include("https://www.youtube.com")
+        assert_includes origins, "https://www.google.com"
+        assert_includes origins, "https://www.youtube.com"
       end
-      context "initialized as h2c" do
+      describe "initialized as h2c" do
         it "should be ignored" do
           client.upgrade
           origins = []
@@ -490,10 +491,10 @@ RSpec.describe HTTP2::Client do
             origins << origin
           end
           client << f.generate(orig_frame)
-          expect(origins).to be_empty
+          assert_empty origins
         end
       end
-      context "when receiving a reserved flag" do
+      describe "when receiving a reserved flag" do
         let(:orig_frame) { origin_frame.merge(flags: RESERVED) }
         it "should be ignored" do
           client << f.generate(settings_frame)
@@ -502,51 +503,48 @@ RSpec.describe HTTP2::Client do
             origins << origin
           end
           client << f.generate(orig_frame)
-          expect(origins).to be_empty
+          assert_empty origins
         end
       end
     end
-    context "received in a stream" do
+    describe "received in a stream" do
       unless defined?(RBS)
         it "should be ignored" do
           s = client.new_stream
           s.send headers_frame
 
-          expect do
-            client << set_stream_id(f.generate(orig_frame), s.id)
-          end.not_to raise_error
+          client << set_stream_id(f.generate(orig_frame), s.id)
         end
       end
     end
   end
 
-  context "connection management" do
+  describe "connection management" do
     let(:conn) { Client.new }
     it "should send GOAWAY frame on connection error" do
       stream = conn.new_stream
 
-      expect(conn).to receive(:encode) do |frame|
-        expect(frame[:type]).to eq :settings
+      frames = []
+      conn.stub(:encode, lambda { |frame|
+        frames << frame
         [frame]
-      end
-      expect(conn).to receive(:encode) do |frame|
-        expect(frame[:type]).to eq :goaway
-        expect(frame[:last_stream]).to eq stream.id
-        expect(frame[:error]).to eq :protocol_error
-        [frame]
+      }) do
+        assert_raises(ProtocolError) { conn << f.generate(data_frame) }
       end
 
-      expect { conn << f.generate(data_frame) }.to raise_error(ProtocolError)
+      assert_equal(%i[settings goaway], frames.map { |frame| frame[:type] })
+      assert_equal stream.id, frames.last[:last_stream]
+      assert_equal :protocol_error, frames.last[:error]
     end
   end
 
-  context "stream management" do
+  describe "stream management" do
     it "should process connection management frames after GOAWAY" do
       stream = client.new_stream
       stream.send headers_frame
       client << f.generate(goaway_frame)
       client << f.generate(push_promise_frame)
-      expect(client.active_stream_count).to eq 1
+      assert_equal 1, client.active_stream_count
     end
 
     it "should deliver response headers for a stream the GOAWAY promised to finish" do
@@ -562,7 +560,7 @@ RSpec.describe HTTP2::Client do
       client << f.generate(goaway_frame)
       client << f.generate(headers_frame.merge(payload: Compressor.new.encode(RESPONSE_HEADERS)))
 
-      expect(received).to eq(RESPONSE_HEADERS)
+      assert_equal RESPONSE_HEADERS, received
     end
 
     it "should drop response headers for a stream the GOAWAY refused" do
@@ -575,8 +573,8 @@ RSpec.describe HTTP2::Client do
       # its (unexpected) headers must not open a stream on the closed connection.
       client << f.generate(headers_frame.merge(stream: 5, payload: Compressor.new.encode(RESPONSE_HEADERS)))
 
-      expect(opened).to be(false)
-      expect(client.active_stream_count).to eq 0
+      assert_same false, opened
+      assert_equal 0, client.active_stream_count
     end
 
     it "should drop response headers for a stream it no longer tracks once closed" do
@@ -585,28 +583,28 @@ RSpec.describe HTTP2::Client do
       stream.close # locally reset: no longer tracked
 
       client << f.generate(goaway_frame) # nothing left to drain: :closed
-      expect(client).to be_closed
+      assert_predicate client, :closed?
 
       # Response HEADERS racing the local reset must not kill the closed
       # connection.
       client << f.generate(headers_frame.merge(payload: Compressor.new.encode(RESPONSE_HEADERS)))
-      expect(client).to be_closed
+      assert_predicate client, :closed?
     end
   end
 
-  context "graceful shutdown (GOAWAY)" do
+  describe "graceful shutdown (GOAWAY)" do
     it "should keep the connection operating for in-flight streams after a graceful GOAWAY" do
       stream = client.new_stream
       stream.send headers_frame
 
       client << f.generate(goaway_frame)
-      expect(client).to be_closing
+      assert_predicate client, :closing?
       # closed? reports "no new work" from GOAWAY receipt on, as it always did.
-      expect(client).to be_closed
+      assert_predicate client, :closed?
 
       # Connection-level flow control must keep working while closing.
       client << f.generate(window_update_frame.merge(stream: 0, increment: 1000))
-      expect(client.remote_window).to eq DEFAULT_FLOW_WINDOW + 1000
+      assert_equal DEFAULT_FLOW_WINDOW + 1000, client.remote_window
     end
 
     it "should ack SETTINGS and answer PING while closing" do
@@ -621,7 +619,7 @@ RSpec.describe HTTP2::Client do
       client << f.generate(settings_frame)
       client << f.generate(ping_frame)
 
-      expect(acks).to eq(%i[settings ping])
+      assert_equal %i[settings ping], acks
     end
 
     it "should deliver in-flight streams' responses and discard untracked ones' while closing" do
@@ -636,7 +634,7 @@ RSpec.describe HTTP2::Client do
       survivor.on(:headers) { |headers| received = headers }
 
       client << f.generate(goaway_frame.merge(last_stream: survivor.id))
-      expect(client).to be_closing
+      assert_predicate client, :closing?
 
       # One read, two responses: HEADERS racing the local reset must not
       # kill the closing connection, and discarding them (decoded, so the
@@ -647,11 +645,11 @@ RSpec.describe HTTP2::Client do
                                                          payload: compressor.encode(RESPONSE_HEADERS)))
       client << (reset_response + survivor_response)
 
-      expect(received).to eq(RESPONSE_HEADERS)
-      expect(client).to be_closing
+      assert_equal RESPONSE_HEADERS, received
+      assert_predicate client, :closing?
 
       client << f.generate(rst_stream_frame.merge(stream: survivor.id))
-      expect(client).to be_closed
+      assert_predicate client, :closed?
     end
 
     it "should not resurrect a finished stream on a late PRIORITY while closing" do
@@ -663,17 +661,17 @@ RSpec.describe HTTP2::Client do
       survivor.send headers_frame.merge(stream: survivor.id)
 
       client << f.generate(goaway_frame.merge(last_stream: survivor.id))
-      expect(client).to be_closing
+      assert_predicate client, :closing?
 
       opened = false
       client.on(:stream) { opened = true }
       client << f.generate(priority_frame.merge(stream: finished.id))
-      expect(opened).to be(false)
+      assert_same false, opened
 
       # A resurrected phantom stream would also hold the drain open.
       client << f.generate(rst_stream_frame.merge(stream: survivor.id))
-      expect(client).not_to be_closing
-      expect(client).to be_closed
+      refute_predicate client, :closing?
+      assert_predicate client, :closed?
     end
 
     it "should not deliver HEADERS that would open a new stream while closing" do
@@ -685,8 +683,8 @@ RSpec.describe HTTP2::Client do
       client << f.generate(goaway_frame)
       client << f.generate(headers_frame.merge(stream: 5, payload: Compressor.new.encode(RESPONSE_HEADERS)))
 
-      expect(opened).to be(false)
-      expect(client.active_stream_count).to eq 1
+      assert_same false, opened
+      assert_equal 1, client.active_stream_count
     end
 
     it "should not let HEADERS on an unpromised push stream open it while closing" do
@@ -701,11 +699,11 @@ RSpec.describe HTTP2::Client do
       client.on(:stream) { opened = true }
       client << f.generate(headers_frame.merge(stream: 2, payload: Compressor.new.encode(RESPONSE_HEADERS)))
 
-      expect(opened).to be(false)
+      assert_same false, opened
 
       client << f.generate(rst_stream_frame.merge(stream: stream.id))
       client << f.generate(rst_stream_frame.merge(stream: second.id))
-      expect(client).to be_closed
+      assert_predicate client, :closed?
     end
 
     it "should not wait for streams the GOAWAY refused" do
@@ -715,12 +713,12 @@ RSpec.describe HTTP2::Client do
       refused.send headers_frame.merge(stream: refused.id)
 
       client << f.generate(goaway_frame.merge(last_stream: promised.id))
-      expect(client).to be_closing
+      assert_predicate client, :closing?
 
       # The refused stream (above last_stream_id) never completes; only the
       # promised one holds the drain open.
       client << f.generate(rst_stream_frame.merge(stream: promised.id))
-      expect(client).to be_closed
+      assert_predicate client, :closed?
     end
 
     it "should report closed when only idle or reserved streams remain" do
@@ -728,7 +726,7 @@ RSpec.describe HTTP2::Client do
 
       client << f.generate(goaway_frame)
 
-      expect(client).to be_closed
+      assert_predicate client, :closed?
     end
 
     it "should not wait for an undelivered push promise" do
@@ -737,10 +735,10 @@ RSpec.describe HTTP2::Client do
       client << f.generate(push_promise_frame) # reserves stream 2, never delivered
 
       client << f.generate(goaway_frame)
-      expect(client).to be_closing
+      assert_predicate client, :closing?
 
       client << f.generate(rst_stream_frame.merge(stream: stream.id))
-      expect(client).to be_closed
+      assert_predicate client, :closed?
     end
 
     it "should close once the last in-flight stream finishes" do
@@ -750,50 +748,53 @@ RSpec.describe HTTP2::Client do
       client << f.generate(goaway_frame)
       client << f.generate(rst_stream_frame.merge(stream: stream.id))
 
-      expect(client).not_to be_closing
-      expect(client).to be_closed
+      refute_predicate client, :closing?
+      assert_predicate client, :closed?
     end
 
     it "should close when a subsequent GOAWAY reports an error while closing" do
       client.new_stream.send headers_frame
       client << f.generate(goaway_frame)
-      expect(client).to be_closing
+      assert_predicate client, :closing?
 
       client << f.generate(goaway_frame.merge(error: :internal_error))
-      expect(client).to be_closed
+      assert_predicate client, :closed?
     end
   end
 
-  context "framing" do
+  describe "framing" do
     it "should buffer incomplete frames" do
       frame = f.generate(window_update_frame.merge(stream: 0, increment: 1000))
       client << frame
-      expect(client.remote_window).to eq DEFAULT_FLOW_WINDOW + 1000
+      assert_equal DEFAULT_FLOW_WINDOW + 1000, client.remote_window
 
       client << frame.slice!(0, 1)
       client << frame
-      expect(client.remote_window).to eq DEFAULT_FLOW_WINDOW + 2000
+      assert_equal DEFAULT_FLOW_WINDOW + 2000, client.remote_window
     end
 
-    context "HEADERS on streams which were not opened" do
+    describe "HEADERS on streams which were not opened" do
       let(:response) { headers_frame.merge(payload: Compressor.new.encode(RESPONSE_HEADERS)) }
 
       it "should raise error on HEADERS for an odd stream the client did not open" do
-        expect { client << f.generate(response.merge(stream: 1)) }.to raise_error(ProtocolError, /unopened stream/)
+        err = assert_raises(ProtocolError) { client << f.generate(response.merge(stream: 1)) }
+        assert_match(/unopened stream/, err.message)
       end
 
       it "should raise error on HEADERS for an even stream which was not promised" do
-        expect { client << f.generate(response.merge(stream: 2)) }.to raise_error(ProtocolError, /unopened stream/)
+        err = assert_raises(ProtocolError) { client << f.generate(response.merge(stream: 2)) }
+        assert_match(/unopened stream/, err.message)
       end
 
       it "should raise error on HEADERS for a stream the client created, but did not send HEADERS for yet" do
         stream = client.new_stream
-        expect { client << f.generate(response.merge(stream: stream.id)) }.to raise_error(ProtocolError, /unopened stream/)
+        err = assert_raises(ProtocolError) { client << f.generate(response.merge(stream: stream.id)) }
+        assert_match(/unopened stream/, err.message)
       end
 
       it "should not let the server take over stream ids the client will use next" do
-        expect { client << f.generate(response.merge(stream: 1)) }.to raise_error(ProtocolError)
-        expect(client.instance_variable_get(:@streams)).to be_empty
+        assert_raises(ProtocolError) { client << f.generate(response.merge(stream: 1)) }
+        assert_empty client.instance_variable_get(:@streams)
       end
 
       it "should accept HEADERS for a stream the client opened" do
@@ -802,8 +803,8 @@ RSpec.describe HTTP2::Client do
         headers = nil
         stream.on(:headers) { |h| headers = h }
 
-        expect { client << f.generate(response.merge(stream: stream.id)) }.not_to raise_error
-        expect(headers).to eq RESPONSE_HEADERS
+        client << f.generate(response.merge(stream: stream.id))
+        assert_equal RESPONSE_HEADERS, headers
       end
 
       it "should accept HEADERS for a promised stream" do
@@ -814,37 +815,42 @@ RSpec.describe HTTP2::Client do
         client << f.generate(push_promise_frame.merge(stream: stream.id, promise_stream: 2,
                                                       payload: Compressor.new.encode(REQUEST_HEADERS)))
 
-        expect { client << f.generate(response.merge(stream: 2)) }.not_to raise_error
-        expect(promise).not_to be_nil
+        client << f.generate(response.merge(stream: 2))
+        refute_nil promise
       end
     end
 
-    context "#verify_pseudo_headers" do
+    describe "#verify_pseudo_headers" do
       def verify(headers)
         client.__send__(:verify_pseudo_headers, headers_frame.merge(payload: headers))
       end
 
       it "should accept a response with :status as its only pseudo-header" do
-        expect { verify(RESPONSE_HEADERS) }.not_to raise_error
-        expect { verify([%w[:status 200], %w[x-foo bar]]) }.not_to raise_error
+        verify(RESPONSE_HEADERS)
+        verify([%w[:status 200], %w[x-foo bar]])
       end
 
       it "should accept header blocks which were not decoded yet" do
-        expect { verify(Compressor.new.encode(RESPONSE_HEADERS)) }.not_to raise_error
+        verify(Compressor.new.encode(RESPONSE_HEADERS))
       end
 
       it "should raise error on a response without :status" do
-        expect { verify([%w[x-foo bar]]) }.to raise_error(ProtocolError, /invalid pseudo-headers/)
-        expect { verify([]) }.to raise_error(ProtocolError, /invalid pseudo-headers/)
+        err = assert_raises(ProtocolError) { verify([%w[x-foo bar]]) }
+        assert_match(/invalid pseudo-headers/, err.message)
+        err = assert_raises(ProtocolError) { verify([]) }
+        assert_match(/invalid pseudo-headers/, err.message)
       end
 
       it "should raise error on a response with request pseudo-headers" do
-        expect { verify(REQUEST_HEADERS) }.to raise_error(ProtocolError, /invalid pseudo-headers/)
-        expect { verify([*RESPONSE_HEADERS, %w[:method GET]]) }.to raise_error(ProtocolError, /invalid pseudo-headers/)
+        err = assert_raises(ProtocolError) { verify(REQUEST_HEADERS) }
+        assert_match(/invalid pseudo-headers/, err.message)
+        err = assert_raises(ProtocolError) { verify([*RESPONSE_HEADERS, %w[:method GET]]) }
+        assert_match(/invalid pseudo-headers/, err.message)
       end
 
       it "should raise error on a response with an empty :path" do
-        expect { verify([*RESPONSE_HEADERS, [":path", ""]]) }.to raise_error(ProtocolError, /path is empty/)
+        err = assert_raises(ProtocolError) { verify([*RESPONSE_HEADERS, [":path", ""]]) }
+        assert_match(/path is empty/, err.message)
       end
     end
 
@@ -860,13 +866,11 @@ RSpec.describe HTTP2::Client do
       headers = headers_frame.merge(stream: stream.id)
       headers[:payload] = cc.encode(req_headers)
 
-      client.on(:stream) do |stream|
-        expect(stream).to receive(:<<) do |frame|
-          expect(frame[:payload]).to eq req_headers
-        end
-      end
+      headers_received = nil
+      client.on(:stream) { |stream| stream.on(:headers) { |h| headers_received = h } }
 
       client << f.generate(headers)
+      assert_equal req_headers, headers_received
     end
 
     it "should decode non-contiguous header blocks" do
@@ -890,37 +894,37 @@ RSpec.describe HTTP2::Client do
       h2[:payload] = payload # the remaining
       h2[:stream] = stream.id
 
-      client.on(:stream) do |stream|
-        expect(stream).to receive(:<<) do |frame|
-          expect(frame[:payload]).to eq req_headers
-        end
-      end
+      headers_received = nil
+      client.on(:stream) { |stream| stream.on(:headers) { |h| headers_received = h } }
 
       client << f.generate(h1)
       client << f.generate(h2)
+      assert_equal req_headers, headers_received
     end
   end
 
-  context "API" do
+  describe "API" do
     it ".goaway should generate GOAWAY frame with last processed stream ID" do
       stream = client.new_stream
       stream.send headers_frame
 
-      expect(client).to receive(:send) do |frame|
-        expect(frame[:type]).to eq :goaway
-        expect(frame[:last_stream]).to eq 1
-        expect(frame[:error]).to eq :internal_error
-        expect(frame[:payload]).to eq "payload"
+      frames = []
+      client.stub(:send, ->(frame) { frames << frame }) do
+        client.goaway(:internal_error, "payload")
       end
 
-      client.goaway(:internal_error, "payload")
+      assert_equal 1, frames.size
+      assert_equal :goaway, frames.first[:type]
+      assert_equal 1, frames.first[:last_stream]
+      assert_equal :internal_error, frames.first[:error]
+      assert_equal "payload", frames.first[:payload]
     end
   end
 
-  context ".settings_header" do
+  describe ".settings_header" do
     it "encodes the settings frame in base64" do
-      settings_header = described_class.settings_header(settings_frame[:payload])
-      expect(f.generate(settings_frame)).to end_with(Base64.urlsafe_decode64(settings_header))
+      settings_header = Client.settings_header(settings_frame[:payload])
+      assert f.generate(settings_frame).end_with?(Base64.urlsafe_decode64(settings_header))
     end
   end
 end
