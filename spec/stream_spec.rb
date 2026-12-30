@@ -2,192 +2,192 @@
 
 require "helper"
 
-RSpec.describe HTTP2::Stream do
+describe HTTP2::Stream do
   include FrameHelpers
 
   let(:f) { Framer.new }
   let(:client) { Client.new }
   let(:stream) { client.new_stream }
 
-  context "stream states" do
+  describe "stream states" do
     it "should initiliaze all streams to IDLE" do
-      expect(stream.state).to eq :idle
+      assert_equal :idle, stream.state
     end
 
     it "should set custom stream priority" do
       stream = client.new_stream(weight: 3, dependency: 2, exclusive: true)
-      expect(stream.weight).to eq 3
+      assert_equal 3, stream.weight
     end
 
     it "should only consider DATA, HEADERS and CONTINUATION frames as ending the stream" do
       [data_frame, headers_frame, continuation_frame].each do |frame|
-        expect(stream.__send__(:end_stream?, frame.merge(flags: END_STREAM))).to be true
+        assert_same true, stream.__send__(:end_stream?, frame.merge(flags: END_STREAM))
       end
       (stream_frame_types - [data_frame, headers_frame, continuation_frame]).each do |frame|
-        expect(stream.__send__(:end_stream?, frame.merge(flags: END_STREAM))).to be false
+        assert_same false, stream.__send__(:end_stream?, frame.merge(flags: END_STREAM))
       end
     end
 
-    context "idle" do
+    describe "idle" do
       it "should transition to open on sent HEADERS" do
         stream.send headers_frame
-        expect(stream.state).to eq :open
+        assert_equal :open, stream.state
       end
       it "should transition to open on received HEADERS" do
         stream.receive headers_frame
-        expect(stream.state).to eq :open
+        assert_equal :open, stream.state
       end
       it "should transition to reserved (local) on sent PUSH_PROMISE" do
         stream.send push_promise_frame
-        expect(stream.state).to eq :reserved_local
+        assert_equal :reserved_local, stream.state
       end
       it "should transition to reserved (remote) on received PUSH_PROMISE" do
         stream.receive push_promise_frame
-        expect(stream.state).to eq :reserved_remote
+        assert_equal :reserved_remote, stream.state
       end
       it "should reprioritize stream on sent PRIORITY" do
-        expect { stream.send priority_frame }.to_not raise_error
-        expect(stream.weight).to eq 20
+        stream.send priority_frame
+        assert_equal 20, stream.weight
       end
       it "should reprioritize stream on received PRIORITY" do
-        expect { stream.send priority_frame }.to_not raise_error
-        expect(stream.weight).to eq 20
+        stream.send priority_frame
+        assert_equal 20, stream.weight
       end
       it "should transition to closed on sent RST_STREAM" do
         stream.send rst_stream_frame
-        expect(stream.state).to eq :closed
-        expect(stream.closed).to eq :local_rst
+        assert_equal :closed, stream.state
+        assert_equal :local_rst, stream.closed
       end
       it "should raise error if sending invalid frames" do
-        expect { stream.send window_update_frame }.to raise_error InternalError
+        assert_raises(InternalError) { stream.send window_update_frame }
       end
       it "should raise error on receipt of invalid frames" do
-        expect { stream.receive data_frame }.to raise_error ProtocolError
+        assert_raises(ProtocolError) { stream.receive data_frame }
       end
     end
 
-    context "reserved (local)" do
+    describe "reserved (local)" do
       before { stream.send push_promise_frame }
 
       it "should transition on sent PUSH_PROMISE" do
-        expect(stream.state).to eq :reserved_local
+        assert_equal :reserved_local, stream.state
       end
 
       it "should allow HEADERS to be sent" do
-        expect { stream.send headers_frame }.to_not raise_error
+        stream.send headers_frame
       end
 
       it "should raise error if sending invalid frames" do
         stream_frame_types.reject { |frame| %i[headers rst_stream priority].include?(frame[:type]) }.each do |type|
-          expect { stream.dup.send type }.to raise_error InternalError
+          assert_raises(InternalError) { stream.dup.send type }
         end
       end
 
       it "should raise error on receipt of invalid frames" do
         what_types = stream_frame_types.reject { |frame| %i[priority window_update rst_stream].include?(frame[:type]) }
         what_types.each do |type|
-          expect { stream.dup.receive type }.to raise_error InternalError
+          assert_raises(InternalError) { stream.dup.receive type }
         end
       end
 
       it "should transition to half closed (remote) on sent HEADERS" do
         stream.send headers_frame
-        expect(stream.state).to eq :half_closed_remote
+        assert_equal :half_closed_remote, stream.state
       end
 
       it "should transition to closed on sent RST_STREAM" do
         stream.close
-        expect(stream.state).to eq :closed
+        assert_equal :closed, stream.state
       end
 
       it "should transition to closed on received RST_STREAM" do
         stream.receive rst_stream_frame
-        expect(stream.state).to eq :closed
+        assert_equal :closed, stream.state
       end
 
       it "should reprioritize stream on PRIORITY" do
-        expect { stream.receive priority_frame }.to_not raise_error
-        expect(stream.weight).to eq 20
+        stream.receive priority_frame
+        assert_equal 20, stream.weight
       end
 
       it "should reprioritize stream on sent PRIORITY" do
-        expect { stream.send priority_frame }.to_not raise_error
-        expect(stream.weight).to eq 20
+        stream.send priority_frame
+        assert_equal 20, stream.weight
       end
 
       it "should increment remote_window on received WINDOW_UPDATE" do
-        expect { stream.receive window_update_frame }.to_not raise_error
-        expect(stream.remote_window).to eq DEFAULT_FLOW_WINDOW + window_update_frame[:increment]
+        stream.receive window_update_frame
+        assert_equal DEFAULT_FLOW_WINDOW + window_update_frame[:increment], stream.remote_window
       end
 
       it "should not increment connection remote_window on received WINDOW_UPDATE" do
-        expect { stream.receive window_update_frame }.to_not raise_error
-        expect(client.remote_window).to eq DEFAULT_FLOW_WINDOW
+        stream.receive window_update_frame
+        assert_equal DEFAULT_FLOW_WINDOW, client.remote_window
       end
     end
 
-    context "reserved (remote)" do
+    describe "reserved (remote)" do
       before { stream.receive push_promise_frame }
 
       it "should transition on received PUSH_PROMISE" do
-        expect(stream.state).to eq :reserved_remote
+        assert_equal :reserved_remote, stream.state
       end
 
       it "should raise error if sending invalid frames" do
         stream_frame_types.reject { |frame| %i[priority rst_stream window_update].include?(frame[:type]) }.each do |type|
-          expect { stream.dup.send type }.to raise_error InternalError
+          assert_raises(InternalError) { stream.dup.send type }
         end
       end
 
       it "should raise error on receipt of invalid frames" do
         stream_frame_types.reject { |frame| %i[headers rst_stream priority].include?(frame[:type]) }.each do |type|
-          expect { stream.dup.receive type }.to raise_error InternalError
+          assert_raises(InternalError) { stream.dup.receive type }
         end
       end
 
       it "should transition to half closed (local) on received HEADERS" do
         stream.receive headers_frame
-        expect(stream.state).to eq :half_closed_local
+        assert_equal :half_closed_local, stream.state
       end
 
       it "should transition to closed on sent RST_STREAM" do
         stream.close
-        expect(stream.state).to eq :closed
+        assert_equal :closed, stream.state
       end
 
       it "should transition to closed on received RST_STREAM" do
         stream.receive rst_stream_frame
-        expect(stream.state).to eq :closed
+        assert_equal :closed, stream.state
       end
 
       it "should reprioritize stream on PRIORITY" do
-        expect { stream.send priority_frame }.to_not raise_error
-        expect(stream.weight).to eq 20
+        stream.send priority_frame
+        assert_equal 20, stream.weight
       end
 
       it "should reprioritize stream on received PRIORITY" do
-        expect { stream.receive priority_frame }.to_not raise_error
-        expect(stream.weight).to eq 20
+        stream.receive priority_frame
+        assert_equal 20, stream.weight
       end
 
       it "should increment local_window on sent WINDOW_UPDATE" do
-        expect { stream.send window_update_frame }.to_not raise_error
-        expect(stream.local_window).to eq DEFAULT_FLOW_WINDOW + window_update_frame[:increment]
+        stream.send window_update_frame
+        assert_equal DEFAULT_FLOW_WINDOW + window_update_frame[:increment], stream.local_window
       end
     end
 
-    context "open" do
+    describe "open" do
       before { stream.receive headers_frame }
 
       it "should allow any valid frames types to be sent" do
         stream_frame_types.each do |type|
-          expect { stream.dup.send type }.to_not raise_error
+          stream.dup.send type
         end
       end
 
       it "should allow frames of any type to be received" do
         stream_frame_types.each do |type|
-          expect { stream.dup.receive type }.to_not raise_error
+          stream.dup.receive type
         end
       end
 
@@ -196,7 +196,7 @@ RSpec.describe HTTP2::Stream do
           s = stream.dup
 
           s.send frame.merge(flags: END_STREAM)
-          expect(s.state).to eq :half_closed_local
+          assert_equal :half_closed_local, s.state
         end
       end
 
@@ -207,7 +207,7 @@ RSpec.describe HTTP2::Stream do
           f[:flags] = END_STREAM
 
           s.receive f
-          expect(s.state).to eq :half_closed_remote
+          assert_equal :half_closed_remote, s.state
         end
       end
 
@@ -217,7 +217,7 @@ RSpec.describe HTTP2::Stream do
         hclose[:flags] = END_STREAM
 
         s.receive hclose
-        expect(s.state).to eq :half_closed_remote
+        assert_equal :half_closed_remote, s.state
       end
 
       it "should transition to half closed if local opened with END_STREAM" do
@@ -226,18 +226,18 @@ RSpec.describe HTTP2::Stream do
         hclose[:flags] = END_STREAM
 
         s.send hclose
-        expect(s.state).to eq :half_closed_local
+        assert_equal :half_closed_local, s.state
       end
 
       it "should transition to closed if sending RST_STREAM" do
         stream.close
-        expect(stream.state).to eq :closed
-        expect(stream).to be_closed
+        assert_equal :closed, stream.state
+        assert_predicate stream, :closed?
       end
 
       it "should transition to closed if receiving RST_STREAM" do
         stream.receive rst_stream_frame
-        expect(stream.state).to eq :closed
+        assert_equal :closed, stream.state
       end
 
       it "should emit :active on open transition" do
@@ -251,8 +251,8 @@ RSpec.describe HTTP2::Stream do
         sp.receive headers_frame
         sr.send headers_frame
 
-        expect(openp).to be_truthy
-        expect(openr).to be_truthy
+        assert openp
+        assert openr
       end
 
       it "should not emit :active on transition from open" do
@@ -268,7 +268,7 @@ RSpec.describe HTTP2::Stream do
 
         stream.send req
         stream.send data_frame
-        expect(order).to eq %i[active half_close]
+        assert_equal %i[active half_close], order
       end
 
       it "should emit :close on close transition" do
@@ -283,8 +283,8 @@ RSpec.describe HTTP2::Stream do
         sp.receive rst_stream_frame
         sr.close
 
-        expect(closep).to be_truthy
-        expect(closer).to be_truthy
+        assert closep
+        assert closer
       end
 
       it "should emit :close after frame is processed" do
@@ -303,37 +303,37 @@ RSpec.describe HTTP2::Stream do
         stream.receive headers_frame
         stream.receive data_frame
 
-        expect(order).to eq %i[active half_close data close]
+        assert_equal %i[active half_close data close], order
       end
 
       it "should emit :close with reason" do
         reason = nil
         stream.on(:close) { |r| reason = r }
         stream.receive rst_stream_frame
-        expect(reason).not_to be_nil
+        refute_nil reason
       end
 
       it "should reprioritize stream on sent PRIORITY" do
-        expect { stream.send priority_frame }.to_not raise_error
-        expect(stream.weight).to eq 20
+        stream.send priority_frame
+        assert_equal 20, stream.weight
       end
       it "should reprioritize stream on received PRIORITY" do
-        expect { stream.receive priority_frame }.to_not raise_error
-        expect(stream.weight).to eq 20
+        stream.receive priority_frame
+        assert_equal 20, stream.weight
       end
 
       it "should raise error on receipt of CONTINUATION after DATA" do
         stream.receive data_frame.merge(flags: 0)
-        expect { stream.receive continuation_frame }.to raise_error ProtocolError
+        assert_raises(ProtocolError) { stream.receive continuation_frame }
       end
     end
 
-    context "half closed (local)" do
+    describe "half closed (local)" do
       before { stream.send headers_frame.merge(flags: END_HEADERS | END_STREAM) }
 
       it "should raise error on attempt to send invalid frames" do
         stream_frame_types.reject { |frame| %i[priority rst_stream window_update].include?(frame[:type]) }.each do |frame|
-          expect { stream.dup.send frame }.to raise_error InternalError
+          assert_raises(InternalError) { stream.dup.send frame }
         end
       end
 
@@ -344,52 +344,52 @@ RSpec.describe HTTP2::Stream do
           f[:flags] = END_STREAM
 
           s.receive f
-          expect(s.state).to eq :closed
+          assert_equal :closed, s.state
         end
       end
 
       it "should transition to closed on receipt of RST_STREAM frame" do
         stream.receive rst_stream_frame
-        expect(stream.state).to eq :closed
+        assert_equal :closed, stream.state
       end
 
       it "should transition to closed if RST_STREAM frame is sent" do
         stream.send rst_stream_frame
-        expect(stream.state).to eq :closed
+        assert_equal :closed, stream.state
       end
 
       it "should ignore received WINDOW_UPDATE frames" do
-        expect { stream.receive window_update_frame }.to_not raise_error
-        expect(stream.state).to eq :half_closed_local
+        stream.receive window_update_frame
+        assert_equal :half_closed_local, stream.state
       end
 
       it "should ignore received PRIORITY frames" do
-        expect { stream.receive priority_frame }.to_not raise_error
-        expect(stream.state).to eq :half_closed_local
+        stream.receive priority_frame
+        assert_equal :half_closed_local, stream.state
       end
 
       it "should allow PUSH_PROMISE to be received" do
         promise_headers = nil
         stream.on(:promise_headers) { |h| promise_headers = h }
 
-        expect { stream.receive push_promise_frame }.to_not raise_error
-        expect(promise_headers).to eq push_promise_frame[:payload]
-        expect(stream.state).to eq :half_closed_local
+        stream.receive push_promise_frame
+        assert_equal push_promise_frame[:payload], promise_headers
+        assert_equal :half_closed_local, stream.state
       end
 
       it "should reprioritize stream on sent PRIORITY" do
-        expect { stream.send priority_frame }.to_not raise_error
-        expect(stream.weight).to eq 20
+        stream.send priority_frame
+        assert_equal 20, stream.weight
       end
 
       it "should reprioritize stream (and decendants) on received PRIORITY" do
-        expect { stream.receive priority_frame }.to_not raise_error
-        expect(stream.weight).to eq 20
+        stream.receive priority_frame
+        assert_equal 20, stream.weight
       end
 
       it "should increment local_window on sent WINDOW_UPDATE" do
-        expect { stream.send window_update_frame }.to_not raise_error
-        expect(stream.local_window).to eq DEFAULT_FLOW_WINDOW + window_update_frame[:increment]
+        stream.send window_update_frame
+        assert_equal DEFAULT_FLOW_WINDOW + window_update_frame[:increment], stream.local_window
       end
 
       it "should emit :half_close event on transition" do
@@ -402,7 +402,7 @@ RSpec.describe HTTP2::Stream do
         req[:flags] = END_HEADERS | END_STREAM
 
         stream.send req
-        expect(order).to eq %i[active half_close]
+        assert_equal %i[active half_close], order
       end
 
       it "should emit :close event on transition to closed" do
@@ -410,19 +410,19 @@ RSpec.describe HTTP2::Stream do
         stream.on(:close) { closed = true }
         stream.receive rst_stream_frame
 
-        expect(stream.state).to eq :closed
-        expect(closed).to be_truthy
+        assert_equal :closed, stream.state
+        assert closed
       end
     end
 
-    context "half closed (remote)" do
+    describe "half closed (remote)" do
       before { stream.receive headers_frame.merge(flags: END_HEADERS | END_STREAM) }
 
       it "should raise STREAM_CLOSED error on reciept of frames" do
         (stream_frame_types - [priority_frame, rst_stream_frame, window_update_frame]).each do |frame|
-          expect do
+          assert_raises(StreamClosed) do
             stream.dup.receive frame
-          end.to raise_error(StreamClosed)
+          end
         end
       end
 
@@ -430,9 +430,9 @@ RSpec.describe HTTP2::Stream do
         [data_frame, headers_frame].each do |frame|
           s = stream.dup
 
-          s.on(:close) { expect(s.state).to eq :closed }
+          s.on(:close) { assert_equal :closed, s.state }
           s.send frame.merge(flags: END_STREAM)
-          expect(s.state).to eq :closed
+          assert_equal :closed, s.state
         end
       end
 
@@ -446,11 +446,10 @@ RSpec.describe HTTP2::Stream do
       end
 
       it "should transition to closed when send buffer is emptied" do
-        o = Object.new
-        expect(o).to receive(:tap).once
+        closed = 0
         stream.on(:close) do
-          expect(stream.buffered_amount).to eq 0
-          o.tap
+          assert_equal 0, stream.buffered_amount
+          closed += 1
         end
         data = { type: :data, flags: 0, stream: stream.id }
         4.times do
@@ -459,35 +458,36 @@ RSpec.describe HTTP2::Stream do
         end
         client << f.generate(settings_frame)
         client << Framer.new.generate(type: :window_update, stream: stream.id, increment: 16_384, flags: 0)
+        assert_equal 1, closed
       end
 
       it "should transition to closed if RST_STREAM is sent" do
         stream.close
-        expect(stream.state).to eq :closed
+        assert_equal :closed, stream.state
       end
 
       it "should transition to closed on reciept of RST_STREAM frame" do
         stream.receive rst_stream_frame
-        expect(stream.state).to eq :closed
+        assert_equal :closed, stream.state
       end
 
       it "should ignore sent WINDOW_UPDATE frames" do
-        expect { stream.send window_update_frame }.to_not raise_error
-        expect(stream.state).to eq :half_closed_remote
+        stream.send window_update_frame
+        assert_equal :half_closed_remote, stream.state
       end
 
       it "should increment remote_window on received WINDOW_UPDATE" do
-        expect { stream.receive window_update_frame }.to_not raise_error
-        expect(stream.remote_window).to eq DEFAULT_FLOW_WINDOW + window_update_frame[:increment]
+        stream.receive window_update_frame
+        assert_equal DEFAULT_FLOW_WINDOW + window_update_frame[:increment], stream.remote_window
       end
 
       it "should reprioritize stream on sent PRIORITY" do
-        expect { stream.send priority_frame }.to_not raise_error
-        expect(stream.weight).to eq 20
+        stream.send priority_frame
+        assert_equal 20, stream.weight
       end
       it "should reprioritize stream on received PRIORITY" do
-        expect { stream.receive priority_frame }.to_not raise_error
-        expect(stream.weight).to eq 20
+        stream.receive priority_frame
+        assert_equal 20, stream.weight
       end
 
       it "should emit :half_close event on transition" do
@@ -500,7 +500,7 @@ RSpec.describe HTTP2::Stream do
         req[:flags] = END_HEADERS | END_STREAM
 
         stream.receive req
-        expect(order).to eq %i[active half_close]
+        assert_equal %i[active half_close], order
       end
 
       it "should emit :close event on close transition" do
@@ -508,13 +508,13 @@ RSpec.describe HTTP2::Stream do
         stream.on(:close) { closed = true }
         stream.close
 
-        expect(stream.state).to eq :closed
-        expect(closed).to be_truthy
+        assert_equal :closed, stream.state
+        assert closed
       end
     end
 
-    context "closed" do
-      context "remote closed stream" do
+    describe "closed" do
+      describe "remote closed stream" do
         before do
           stream.send headers_frame.merge(flags: END_HEADERS | END_STREAM)     # half closed local
           stream.receive headers_frame.merge(flags: END_HEADERS | END_STREAM)  # closed by remote
@@ -522,46 +522,46 @@ RSpec.describe HTTP2::Stream do
 
         it "should raise STREAM_CLOSED on attempt to send frames" do
           (stream_frame_types - [priority_frame, rst_stream_frame]).each do |frame|
-            expect do
+            assert_raises(StreamClosed) do
               stream.dup.send frame
-            end.to raise_error(StreamClosed)
+            end
           end
         end
 
         it "should raise STREAM_CLOSED on receipt of frame" do
           (stream_frame_types - [priority_frame, rst_stream_frame, window_update_frame]).each do |frame|
-            expect do
+            assert_raises(StreamClosed) do
               stream.dup.receive frame
-            end.to raise_error(StreamClosed)
+            end
           end
         end
 
         it "should allow PRIORITY, RST_STREAM to be sent" do
-          expect { stream.send priority_frame }.to_not raise_error
-          expect { stream.send rst_stream_frame }.to_not raise_error
+          stream.send priority_frame
+          stream.send rst_stream_frame
         end
 
         it "should allow PRIORITY, RST_STREAM to be received" do
-          expect { stream.receive priority_frame }.to_not raise_error
-          expect { stream.receive rst_stream_frame }.to_not raise_error
+          stream.receive priority_frame
+          stream.receive rst_stream_frame
         end
 
         it "should reprioritize stream on sent PRIORITY" do
-          expect { stream.send priority_frame }.to_not raise_error
-          expect(stream.weight).to eq 20
+          stream.send priority_frame
+          assert_equal 20, stream.weight
         end
         it "should reprioritize stream on received PRIORITY" do
-          expect { stream.receive priority_frame }.to_not raise_error
-          expect(stream.weight).to eq 20
+          stream.receive priority_frame
+          assert_equal 20, stream.weight
         end
 
         it "should ignore received WINDOW_UPDATE frames" do
-          expect { stream.receive window_update_frame }.to_not raise_error
-          expect(stream.state).to eq :closed
+          stream.receive window_update_frame
+          assert_equal :closed, stream.state
         end
       end
 
-      context "local closed via RST_STREAM frame" do
+      describe "local closed via RST_STREAM frame" do
         before do
           stream.send headers_frame     # open
           stream.send rst_stream_frame  # closed by local
@@ -570,13 +570,11 @@ RSpec.describe HTTP2::Stream do
         unless defined?(RBS)
           it "should ignore received frames" do
             control_frames.each do |frame|
-              expect do
-                cb = []
-                stream.on(:data) { cb << :data }
-                stream.on(:headers) { cb << :headers }
-                stream.dup.receive frame
-                expect(cb).to be_empty
-              end.to_not raise_error
+              cb = []
+              stream.on(:data) { cb << :data }
+              stream.on(:headers) { cb << :headers }
+              stream.dup.receive frame
+              assert_empty cb
             end
           end
         end
@@ -587,24 +585,23 @@ RSpec.describe HTTP2::Stream do
           stream.on(:headers) { cb << :headers }
           stream.on(:promise_headers) { cb << :promise_headers }
 
-          expect do
-            stream.receive data_frame.merge(flags: 0)
-            stream.receive headers_frame.merge(flags: END_HEADERS | END_STREAM)
-            stream.receive push_promise_frame
-          end.to_not raise_error
-          expect(cb).to be_empty
-          expect(stream.state).to eq :closed
+          stream.receive data_frame.merge(flags: 0)
+          stream.receive headers_frame.merge(flags: END_HEADERS | END_STREAM)
+          stream.receive push_promise_frame
+          assert_empty cb
+          assert_equal :closed, stream.state
         end
 
         it "should count ignored DATA towards the stream flow control window" do
-          expect do
-            stream.receive data_frame.merge(flags: 0)
-          end.to change(stream, :local_window).by(-data_frame[:payload].bytesize)
+          local_window = stream.local_window
+          stream.receive data_frame.merge(flags: 0)
+          assert_equal local_window - data_frame[:payload].bytesize, stream.local_window
         end
 
         it "should not emit WINDOW_UPDATE frames" do
-          expect(stream).not_to receive(:send)
-          stream.window_update(10)
+          stream.stub(:send, ->(frame) { flunk "unexpected #{frame[:type]} frame" }) do
+            stream.window_update(10)
+          end
         end
 
         # it "should transition to reserved remote on PUSH_PROMISE" do
@@ -634,23 +631,23 @@ RSpec.describe HTTP2::Stream do
 
   # TODO: add test cases to ensure on(:priority) emitted after close
 
-  context "flow control" do
+  describe "flow control" do
     it "should initialize to default flow control window" do
-      expect(stream.remote_window).to eq DEFAULT_FLOW_WINDOW
+      assert_equal DEFAULT_FLOW_WINDOW, stream.remote_window
     end
 
     it "should update window size on DATA frames only" do
       stream.send headers_frame # go to open
-      expect(stream.remote_window).to eq DEFAULT_FLOW_WINDOW
+      assert_equal DEFAULT_FLOW_WINDOW, stream.remote_window
 
       (frame_types - [data_frame, ping_frame, pong_frame, goaway_frame, settings_frame]).each do |frame|
         s = stream.dup
         s.send frame
-        expect(s.remote_window).to eq DEFAULT_FLOW_WINDOW
+        assert_equal DEFAULT_FLOW_WINDOW, s.remote_window
       end
 
       stream.send data_frame
-      expect(stream.remote_window).to eq DEFAULT_FLOW_WINDOW - data_frame[:payload].bytesize
+      assert_equal DEFAULT_FLOW_WINDOW - data_frame[:payload].bytesize, stream.remote_window
     end
 
     it "should update window size on receipt of WINDOW_UPDATE" do
@@ -658,9 +655,7 @@ RSpec.describe HTTP2::Stream do
       stream.send data_frame
       stream.receive window_update_frame
 
-      expect(stream.remote_window).to eq(
-        DEFAULT_FLOW_WINDOW - data_frame[:payload].bytesize + window_update_frame[:increment]
-      )
+      assert_equal DEFAULT_FLOW_WINDOW - data_frame[:payload].bytesize + window_update_frame[:increment], stream.remote_window
     end
 
     it "should observe session flow control" do
@@ -675,35 +670,39 @@ RSpec.describe HTTP2::Stream do
       s1 = client.new_stream
       s1.send headers_frame
       s1.send data.merge(payload: "x" * 900, flags: 0)
-      expect(s1.remote_window).to eq 100
+      assert_equal 100, s1.remote_window
 
       s1.send data.merge(payload: "x" * 200)
-      expect(s1.remote_window).to eq 0
-      expect(s1.buffered_amount).to eq 100
+      assert_equal 0, s1.remote_window
+      assert_equal 100, s1.buffered_amount
 
       client << framer.generate(window_update_frame.merge(stream: s1.id, increment: 1000))
-      expect(s1.buffered_amount).to eq 0
-      expect(s1.remote_window).to eq 900
+      assert_equal 0, s1.buffered_amount
+      assert_equal 900, s1.remote_window
     end
 
     it "should not update window when data received is less than half of maximum local window size" do
       data = data_frame
-      expect(stream).not_to receive(:send)
-      stream.receive headers_frame
-      stream.receive data
+      stream.stub(:send, ->(frame) { flunk "unexpected #{frame[:type]} frame" }) do
+        stream.receive headers_frame
+        stream.receive data
+      end
     end
 
     it "should update window when data received is over half of the maximum local window size" do
       data1 = data_frame.merge(payload: "a" * 16_384, flags: 0)
       data2 = data_frame.merge(payload: "a" * 16_384)
       datalen = 16_384 * 2
-      expect(stream).to receive(:send) do |frame|
-        expect(frame[:type]).to eq :window_update
-        expect(frame[:increment]).to eq datalen
+      frames = []
+      stream.stub(:send, ->(frame) { frames << frame }) do
+        stream.receive headers_frame
+        stream.receive data1
+        stream.receive data2
       end
-      stream.receive headers_frame
-      stream.receive data1
-      stream.receive data2
+      assert_equal 1, frames.size
+      frame = frames.first
+      assert_equal :window_update, frame[:type]
+      assert_equal datalen, frame[:increment]
     end
 
     it "should send a DATA frame with size 0 when there is no window, as long as end_stream flag is set" do
@@ -720,13 +719,13 @@ RSpec.describe HTTP2::Stream do
       s1.send data.merge(payload: "x" * 1000, flags: 0)
 
       # check if window is exhausted
-      expect(s1.remote_window).to be(0)
-      expect(s1.send_buffer).to be_empty
+      assert_same 0, s1.remote_window
+      assert_empty s1.send_buffer
 
       s1.send data.merge(payload: "", flags: END_STREAM)
 
-      expect(s1.remote_window).to be(0)
-      expect(s1.send_buffer).to be_empty
+      assert_same 0, s1.remote_window
+      assert_empty s1.send_buffer
     end
 
     it "should buffer DATA frames behind already buffered DATA frames" do
@@ -744,16 +743,16 @@ RSpec.describe HTTP2::Stream do
       client.on(:frame_sent) { |frame| sent << [frame[:payload].bytesize, frame[:flags]] if frame[:type] == :data }
 
       s1.send data.merge(payload: "x" * 1100, flags: 0)
-      expect(s1.remote_window).to eq 0
-      expect(s1.buffered_amount).to eq 100
+      assert_equal 0, s1.remote_window
+      assert_equal 100, s1.buffered_amount
 
       s1.send data.merge(payload: "y" * 50)
-      expect(s1.buffered_amount).to eq 150
+      assert_equal 150, s1.buffered_amount
 
       client << framer.generate(window_update_frame.merge(stream: s1.id, increment: 1000))
-      expect(s1.buffered_amount).to eq 0
-      expect(s1.remote_window).to eq 850
-      expect(sent).to eq [[1000, 0], [100, 0], [50, END_STREAM]]
+      assert_equal 0, s1.buffered_amount
+      assert_equal 850, s1.remote_window
+      assert_equal [[1000, 0], [100, 0], [50, END_STREAM]], sent
     end
 
     it "should drop buffered DATA frames when the send buffer is cleared" do
@@ -766,71 +765,70 @@ RSpec.describe HTTP2::Stream do
       s1 = client.new_stream
       s1.send headers_frame
       s1.send data_frame
-      expect(s1.buffered_amount).to eq data_frame[:payload].bytesize
+      assert_equal data_frame[:payload].bytesize, s1.buffered_amount
 
       s1.send_buffer.clear
-      expect(s1.buffered_amount).to eq 0
-      expect(s1.send_buffer).to be_empty
+      assert_equal 0, s1.buffered_amount
+      assert_empty s1.send_buffer
     end
 
     it "should raise error when receiving DATA exceeding the local window" do
       stream.receive headers_frame
 
-      expect do
+      assert_raises(FlowControlError) do
         stream.receive data_frame.merge(payload: "x" * (DEFAULT_FLOW_WINDOW + 1))
-      end.to raise_error(FlowControlError)
+      end
     end
 
     it "should raise error on receipt of WINDOW_UPDATE with zero increment" do
       stream.send headers_frame
 
-      expect do
+      err = assert_raises(ProtocolError) do
         stream.receive window_update_frame.merge(increment: 0)
-      end.to raise_error(ProtocolError, /increment/)
+      end
+      assert_match(/increment/, err.message)
     end
 
     it "should raise error when WINDOW_UPDATE makes the window too large" do
       stream.send headers_frame
 
-      expect do
+      err = assert_raises(FlowControlError) do
         stream.receive window_update_frame.merge(increment: FlowBuffer::MAX_WINDOW_SIZE)
-      end.to raise_error(FlowControlError, /window size too large/)
+      end
+      assert_match(/window size too large/, err.message)
     end
   end
 
-  context "content-length" do
+  describe "content-length" do
     before do
       stream.send headers_frame
       stream.receive headers_frame.merge(payload: RESPONSE_HEADERS + [%w[content-length 4]], status: 200, content_length: 4)
     end
 
     it "should accept DATA frames up to the content-length" do
-      expect do
-        stream.receive data_frame.merge(flags: 0, payload: "te", length: 2)
-        stream.receive data_frame.merge(payload: "xt", length: 2)
-      end.to_not raise_error
-      expect(stream.state).to eq :half_closed_remote
+      stream.receive data_frame.merge(flags: 0, payload: "te", length: 2)
+      stream.receive data_frame.merge(payload: "xt", length: 2)
+      assert_equal :half_closed_remote, stream.state
     end
 
     it "should raise error on receipt of more DATA than the content-length" do
-      expect do
+      err = assert_raises(ProtocolError) do
         stream.receive data_frame.merge(payload: "too long", length: 8)
-      end.to raise_error(ProtocolError, /content-length/)
+      end
+      assert_match(/content-length/, err.message)
     end
   end
 
-  context "client receiving a response to HEAD" do
+  describe "client receiving a response to HEAD" do
     it "should accept a response announcing content-length without DATA" do
       stream.send headers_frame.merge(flags: END_HEADERS | END_STREAM)
 
-      expect do
-        stream.receive headers_frame.merge(flags: END_HEADERS | END_STREAM, payload: RESPONSE_HEADERS + [%w[content-length 4]],
-                                           status: 200, content_length: 4)
-      end.to_not raise_error
+      stream.receive headers_frame.merge(flags: END_HEADERS | END_STREAM, payload: RESPONSE_HEADERS + [%w[content-length 4]],
+                                         status: 200, content_length: 4)
     end
   end
 
-  context "trailers" do
+  describe "trailers" do
     let(:announce_trailers) do
       headers_frame.merge(payload: RESPONSE_HEADERS + [%w[trailer grpc-status]], status: 200, trailer: ["grpc-status"])
     end
@@ -845,95 +843,94 @@ RSpec.describe HTTP2::Stream do
       stream.receive headers_frame.merge(payload: RESPONSE_HEADERS, status: 200)
       stream.receive data_frame.merge(flags: 0)
 
-      expect do
-        stream.receive headers_frame.merge(flags: END_HEADERS | END_STREAM, payload: [%w[grpc-status 0]])
-      end.to_not raise_error
-      expect(trailers).to eq [%w[grpc-status 0]]
-      expect(stream.state).to eq :half_closed_remote
+      stream.receive headers_frame.merge(flags: END_HEADERS | END_STREAM, payload: [%w[grpc-status 0]])
+      assert_equal [%w[grpc-status 0]], trailers
+      assert_equal :half_closed_remote, stream.state
     end
 
     it "should raise error on pseudo-headers in trailers after DATA" do
       stream.receive headers_frame.merge(payload: RESPONSE_HEADERS, status: 200)
       stream.receive data_frame.merge(flags: 0)
 
-      expect do
+      err = assert_raises(ProtocolError) do
         stream.receive headers_frame.merge(flags: END_HEADERS | END_STREAM, payload: [%w[:status 500]])
-      end.to raise_error(ProtocolError, /pseudo-header received in trailers/)
+      end
+      assert_match(/pseudo-header received in trailers/, err.message)
     end
 
     it "should raise error on pseudo-headers in trailers received before any DATA" do
       stream.receive headers_frame.merge(payload: RESPONSE_HEADERS, status: 200)
 
-      expect do
+      err = assert_raises(ProtocolError) do
         stream.receive headers_frame.merge(flags: END_HEADERS | END_STREAM, payload: [%w[:status 500]])
-      end.to raise_error(ProtocolError, /pseudo-header received in trailers/)
+      end
+      assert_match(/pseudo-header received in trailers/, err.message)
     end
 
     it "should accept pseudo-headers in the final response following an informational one" do
       headers = []
       stream.on(:headers) { |h| headers << h }
       stream.receive headers_frame.merge(payload: [%w[:status 103]], status: 103)
-      expect do
-        stream.receive headers_frame.merge(payload: RESPONSE_HEADERS, status: 200)
-      end.to_not raise_error
-      expect(headers.size).to eq 2
+      stream.receive headers_frame.merge(payload: RESPONSE_HEADERS, status: 200)
+      assert_equal 2, headers.size
 
-      expect do
+      err = assert_raises(ProtocolError) do
         stream.receive headers_frame.merge(flags: END_HEADERS | END_STREAM, payload: [%w[:status 500]])
-      end.to raise_error(ProtocolError, /pseudo-header received in trailers/)
+      end
+      assert_match(/pseudo-header received in trailers/, err.message)
     end
 
     it "should raise error on trailers which do not end the stream" do
       stream.receive headers_frame.merge(payload: RESPONSE_HEADERS, status: 200)
       stream.receive data_frame.merge(flags: 0)
 
-      expect do
+      err = assert_raises(ProtocolError) do
         stream.receive headers_frame.merge(payload: [%w[grpc-status 0]])
-      end.to raise_error(ProtocolError, /must close the stream/)
+      end
+      assert_match(/must close the stream/, err.message)
     end
 
     it "should accept all trailers announced in the trailer header" do
       stream.receive announce_trailers
 
-      expect do
-        stream.receive headers_frame.merge(flags: END_HEADERS | END_STREAM, payload: [%w[grpc-status 0], %w[grpc-message ok]])
-      end.to_not raise_error
-      expect(stream.state).to eq :half_closed_remote
+      stream.receive headers_frame.merge(flags: END_HEADERS | END_STREAM, payload: [%w[grpc-status 0], %w[grpc-message ok]])
+      assert_equal :half_closed_remote, stream.state
     end
 
     it "should accept encoded trailers announced in the trailer header" do
       stream.receive announce_trailers
 
-      expect do
-        stream.receive headers_frame.merge(flags: END_HEADERS | END_STREAM)
-      end.to_not raise_error
-      expect(stream.state).to eq :half_closed_remote
+      stream.receive headers_frame.merge(flags: END_HEADERS | END_STREAM)
+      assert_equal :half_closed_remote, stream.state
     end
 
     it "should raise error when trailers announced in the trailer header are missing" do
       stream.receive announce_trailers
 
-      expect do
+      err = assert_raises(ProtocolError) do
         stream.receive headers_frame.merge(flags: END_HEADERS | END_STREAM, payload: [%w[grpc-message ok]])
-      end.to raise_error(ProtocolError, /expected trailer headers/)
+      end
+      assert_match(/expected trailer headers/, err.message)
     end
   end
 
-  context "client API" do
+  describe "client API" do
     it ".reprioritize should emit PRIORITY frame" do
-      expect(stream).to receive(:send) do |frame|
-        expect(frame[:type]).to eq :priority
-        expect(frame[:weight]).to eq 30
+      frames = []
+      stream.stub(:send, ->(frame) { frames << frame }) do
+        stream.reprioritize weight: 30
       end
-
-      stream.reprioritize weight: 30
+      assert_equal 1, frames.size
+      frame = frames.first
+      assert_equal :priority, frame[:type]
+      assert_equal 30, frame[:weight]
     end
 
     it ".reprioritize should raise error if invoked by server" do
       srv = Server.new
       stream = srv.new_stream
 
-      expect { stream.reprioritize(weight: 10) }.to raise_error(InternalError)
+      assert_raises(InternalError) { stream.reprioritize(weight: 10) }
     end
 
     it ".headers should emit HEADERS frames" do
@@ -945,36 +942,46 @@ RSpec.describe HTTP2::Stream do
         "custom" => "value"
       }
 
-      expect(stream).to receive(:send) do |frame|
-        expect(frame[:type]).to eq :headers
-        expect(frame[:payload]).to eq payload
-        expect(frame[:flags]).to eq END_HEADERS
+      frames = []
+      stream.stub(:send, ->(frame) { frames << frame }) do
+        stream.headers(payload, end_stream: false, end_headers: true)
       end
-
-      stream.headers(payload, end_stream: false, end_headers: true)
+      assert_equal 1, frames.size
+      frame = frames.first
+      assert_equal :headers, frame[:type]
+      assert_equal payload, frame[:payload]
+      assert_equal END_HEADERS, frame[:flags]
     end
 
     it ".headers should not set END_HEADERS when more headers will be sent" do
-      expect(stream).to receive(:send) do |frame|
-        expect(frame[:type]).to eq :headers
-        expect(frame[:flags]).to eq END_STREAM
+      frames = []
+      stream.stub(:send, ->(frame) { frames << frame }) do
+        stream.headers(REQUEST_HEADERS, end_stream: true, end_headers: false)
       end
-
-      stream.headers(REQUEST_HEADERS, end_stream: true, end_headers: false)
+      assert_equal 1, frames.size
+      frame = frames.first
+      assert_equal :headers, frame[:type]
+      assert_equal END_STREAM, frame[:flags]
     end
 
     it ".data should emit DATA frames" do
-      expect(stream).to receive(:send) do |frame|
-        expect(frame[:type]).to eq :data
-        expect(frame[:payload]).to eq "text"
-        expect(frame[:flags]).to be(0)
+      frames = []
+      stream.stub(:send, ->(frame) { frames << frame }) do
+        stream.data("text", end_stream: false)
       end
-      stream.data("text", end_stream: false)
+      assert_equal 1, frames.size
+      frame = frames.first
+      assert_equal :data, frame[:type]
+      assert_equal "text", frame[:payload]
+      assert_same 0, frame[:flags]
 
-      expect(stream).to receive(:send) do |frame|
-        expect(frame[:flags]).to eq END_STREAM
+      frames = []
+      stream.stub(:send, ->(frame) { frames << frame }) do
+        stream.data("text")
       end
-      stream.data("text")
+      assert_equal 1, frames.size
+      frame = frames.first
+      assert_equal END_STREAM, frame[:flags]
     end
 
     it ".data should split large DATA frames" do
@@ -985,15 +992,17 @@ RSpec.describe HTTP2::Stream do
         { type: :data, flags: 0, length: 16_384 },
         { type: :data, flags: END_STREAM, length: 1 }
       ]
-      want.each do |w|
-        expect(stream).to receive(:send) do |frame|
-          expect(frame[:type]).to eq w[:type]
-          expect(frame[:flags]).to eq w[:flags]
-          expect(frame[:payload].bytesize).to eq w[:length]
-        end
+      frames = []
+      stream.stub(:send, ->(frame) { frames << frame }) do
+        stream.data("#{data}x")
       end
 
-      stream.data("#{data}x")
+      assert_equal want.size, frames.size
+      want.zip(frames) do |w, frame|
+        assert_equal w[:type], frame[:type]
+        assert_equal w[:flags], frame[:flags]
+        assert_equal w[:length], frame[:payload].bytesize
+      end
     end
 
     it ".data should split large multibyte DATA frames" do
@@ -1006,45 +1015,54 @@ RSpec.describe HTTP2::Stream do
         { type: :data, flags: 0, length: 16_384 },
         { type: :data, flags: END_STREAM, length: 1 }
       ]
-      want.each do |w|
-        expect(stream).to receive(:send) do |frame|
-          expect(frame[:type]).to eq w[:type]
-          expect(frame[:flags]).to eq w[:flags]
-          expect(frame[:payload].bytesize).to eq w[:length]
-        end
+      frames = []
+      stream.stub(:send, ->(frame) { frames << frame }) do
+        stream.data("#{data}x")
       end
 
-      stream.data("#{data}x")
+      assert_equal want.size, frames.size
+      want.zip(frames) do |w, frame|
+        assert_equal w[:type], frame[:type]
+        assert_equal w[:flags], frame[:flags]
+        assert_equal w[:length], frame[:payload].bytesize
+      end
     end
 
     it ".cancel should reset stream with cancel error code" do
-      expect(stream).to receive(:send) do |frame|
-        expect(frame[:type]).to eq :rst_stream
-        expect(frame[:error]).to eq :cancel
+      frames = []
+      stream.stub(:send, ->(frame) { frames << frame }) do
+        stream.cancel
       end
-
-      stream.cancel
+      assert_equal 1, frames.size
+      frame = frames.first
+      assert_equal :rst_stream, frame[:type]
+      assert_equal :cancel, frame[:error]
     end
 
     it ".refuse should reset stream with refused stream error code" do
-      expect(stream).to receive(:send) do |frame|
-        expect(frame[:type]).to eq :rst_stream
-        expect(frame[:error]).to eq :refused_stream
+      frames = []
+      stream.stub(:send, ->(frame) { frames << frame }) do
+        stream.refuse
       end
-
-      stream.refuse
+      assert_equal 1, frames.size
+      frame = frames.first
+      assert_equal :rst_stream, frame[:type]
+      assert_equal :refused_stream, frame[:error]
     end
 
     it ".window_update should emit WINDOW_UPDATE frames" do
-      expect(stream).to receive(:send) do |frame|
-        expect(frame[:type]).to eq :window_update
-        expect(frame[:increment]).to eq 20
+      frames = []
+      stream.stub(:send, ->(frame) { frames << frame }) do
+        stream.window_update(20)
       end
-      stream.window_update(20)
+      assert_equal 1, frames.size
+      frame = frames.first
+      assert_equal :window_update, frame[:type]
+      assert_equal 20, frame[:increment]
     end
   end
 
-  context "server API" do
+  describe "server API" do
     let(:srv) { Server.new }
     let(:frm) { Framer.new }
     let(:client_stream) { client.new_stream }
@@ -1060,14 +1078,14 @@ RSpec.describe HTTP2::Stream do
       end
 
       client_stream.headers(headers)
-      expect(recv).to eq headers
+      assert_equal headers, recv
     end
 
     it "should emit received payload via on(:data)" do
       payload = "some-payload"
       srv.on(:stream) do |stream|
         stream.on(:data) do |recv|
-          expect(recv).to eq payload
+          assert_equal payload, recv
         end
       end
 
@@ -1082,18 +1100,18 @@ RSpec.describe HTTP2::Stream do
       srv.on(:stream) do |stream|
         stream.on(:priority) do |pri|
           callback_called = true
-          expect(pri.is_a?(Hash)).to be
-          expect(pri[:weight]).to eq new_weight
-          expect(pri[:dependency]).to eq new_dependency
+          assert pri.is_a?(Hash)
+          assert_equal new_weight, pri[:weight]
+          assert_equal new_dependency, pri[:dependency]
         end
       end
 
       client_stream.headers(REQUEST_HEADERS)
       client_stream.reprioritize(weight: new_weight, dependency: new_dependency)
-      expect(callback_called).to be
+      assert callback_called
     end
 
-    context "push" do
+    describe "push" do
       before(:each) do
         srv.on(:frame)  { |bytes| client << bytes }
         srv.on(:stream) do |stream|
@@ -1106,21 +1124,21 @@ RSpec.describe HTTP2::Stream do
       it ".promise should emit server initiated stream" do
         push = nil
         @server_stream.promise(REQUEST_HEADERS) { |pstream| push = pstream }
-        expect(push.id).to eq 2
+        assert_equal 2, push.id
       end
 
       it ".promise push stream should have parent stream" do
         push = nil
         @server_stream.promise(REQUEST_HEADERS) { |pstream| push = pstream }
 
-        expect(push.state).to eq :reserved_local
-        expect(push.parent.id).to eq @server_stream.id
+        assert_equal :reserved_local, push.state
+        assert_equal @server_stream.id, push.parent.id
       end
 
       unless defined?(RBS)
         # RBS detects the missing block at runtime
         it ".promise should raise error without a callback" do
-          expect { @server_stream.promise(REQUEST_HEADERS) }.to raise_error(ArgumentError)
+          assert_raises(ArgumentError) { @server_stream.promise(REQUEST_HEADERS) }
         end
       end
 
@@ -1129,16 +1147,16 @@ RSpec.describe HTTP2::Stream do
         @server_stream.on(:promise) { |_, _, f| flags = f }
         @server_stream.promise(REQUEST_HEADERS, end_headers: false) {}
 
-        expect(flags).to eq 0
+        assert_equal 0, flags
       end
 
-      context "stream states" do
+      describe "stream states" do
         it "server: active > half close > close" do
           order = []
           @server_stream.promise(REQUEST_HEADERS) do |push|
             stream = push
 
-            expect(push.state).to eq :reserved_local
+            assert_equal :reserved_local, push.state
             order << :reserved
 
             push.on(:active) { order << :active }
@@ -1149,7 +1167,7 @@ RSpec.describe HTTP2::Stream do
             push.send data_frame.merge(stream: stream.id)
           end
 
-          expect(order).to eq %i[reserved active half_close close]
+          assert_equal %i[reserved active half_close close], order
         end
 
         it "client: promise_headers > active > headers > .. > data > close" do
@@ -1173,7 +1191,7 @@ RSpec.describe HTTP2::Stream do
               headers += h
             end
 
-            expect(push.id).to be_even
+            assert_predicate push.id, :even?
           end
 
           @server_stream.promise(REQUEST_HEADERS) do |push|
@@ -1181,9 +1199,9 @@ RSpec.describe HTTP2::Stream do
             push.data("somedata")
           end
 
-          expect(promise_headers).to eq(REQUEST_HEADERS)
-          expect(headers).to eq(RESPONSE_HEADERS)
-          expect(order).to eq %i[
+          assert_equal REQUEST_HEADERS, promise_headers
+          assert_equal RESPONSE_HEADERS, headers
+          assert_equal %i[
             reserved
             promise_headers
             active
@@ -1191,7 +1209,7 @@ RSpec.describe HTTP2::Stream do
             half_close
             data
             close
-          ]
+          ], order
         end
       end
     end

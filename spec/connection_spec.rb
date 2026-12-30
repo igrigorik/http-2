@@ -2,7 +2,7 @@
 
 require "helper"
 
-RSpec.describe HTTP2::Connection do
+describe HTTP2::Connection do
   include FrameHelpers
 
   let(:conn) { Client.new }
@@ -11,21 +11,21 @@ RSpec.describe HTTP2::Connection do
   it "tracks promised streams until their close callback without scanning streams" do
     parent = conn.new_stream
     promised = conn.__send__(:activate_stream, id: 2, parent: parent)
-    expect(conn.instance_variable_get(:@promised_stream_count)).to eq 1
+    assert_equal 1, conn.instance_variable_get(:@promised_stream_count)
 
     promised.emit(:close)
-    expect(conn.instance_variable_get(:@promised_stream_count)).to eq 0
+    assert_equal 0, conn.instance_variable_get(:@promised_stream_count)
     promised.emit(:close)
-    expect(conn.instance_variable_get(:@promised_stream_count)).to eq 0
+    assert_equal 0, conn.instance_variable_get(:@promised_stream_count)
   end
 
   it "should raise error on connection frames received in an unexpected state" do
     conn.instance_variable_set(:@state, :unknown)
 
-    expect { conn.__send__(:connection_management, ping_frame.merge(flags: 0)) }.to raise_error(ProtocolError)
+    assert_raises(ProtocolError) { conn.__send__(:connection_management, ping_frame.merge(flags: 0)) }
   end
 
-  context "Headers pre/post processing" do
+  describe "Headers pre/post processing" do
     let(:conn) do
       client = Client.new
       client << f.generate(settings_frame)
@@ -51,9 +51,9 @@ RSpec.describe HTTP2::Connection do
       stream = conn.new_stream
       stream.headers(input)
 
-      expect(headers.size).to eq 1
+      assert_equal 1, headers.size
       emitted = Decompressor.new.decode(headers.first[:payload])
-      expect(emitted).to match_array(expected)
+      assert_equal expected.sort, emitted.sort
     end
 
     it "should not split zero-concatenated header field values" do
@@ -75,7 +75,7 @@ RSpec.describe HTTP2::Connection do
       stream.send headers_frame
       conn << f.generate(headers_frame.merge(stream: stream.id, payload: Compressor.new.encode(input)))
 
-      expect(result).to eq expected
+      assert_equal expected, result
     end
   end
 end

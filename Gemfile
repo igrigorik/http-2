@@ -9,15 +9,25 @@ gem "rake", require: false
 group :development do
   gem "pry"
   gem "pry-byebug", platform: :mri
-  if RUBY_VERSION >= "3.0.0"
+  if RUBY_VERSION >= "3.2.0"
     gem "rubocop"
+    gem "rubocop-minitest"
+    gem "rubocop-on-rbs"
     gem "rubocop-performance"
+    gem "rubocop-thread_safety"
   end
   gem "irb" if RUBY_VERSION >= "4.0.0"
 end
 
 group :test do
-  gem "rspec"
+  if RUBY_VERSION >= "3.2.0"
+    gem "minitest"
+    gem "minitest-mock"
+  else
+    gem "minitest", "~> 5.0"
+  end
+  gem "minitest-reporters"
+  gem "timecop"
 end
 
 if RUBY_VERSION >= "3.2.0"

@@ -689,7 +689,7 @@ module HTTP2
       @error = error
       close(error) if @state != :closed
 
-      raise Error.types[error], msg
+      raise Error::CODES.fetch(error), msg
     end
     alias error stream_error
 

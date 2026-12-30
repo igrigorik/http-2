@@ -5,7 +5,7 @@ ENV["COVERAGE_DIR"] ||= "coverage/#{RUBY_ENGINE}-#{RUBY_VERSION}-hpack"
 require "helper"
 require "json"
 
-RSpec.describe HTTP2::Header do
+describe HTTP2::Header do
   folders = %w[
     go-hpack
     haskell-http2-diff
@@ -23,14 +23,14 @@ RSpec.describe HTTP2::Header do
     node-http2-hpack
   ]
 
-  context "Decompressor" do
+  describe "Decompressor" do
     folders.each do |folder|
       next if folder.include?("#")
 
       path = File.expand_path("hpack-test-case/#{folder}", File.dirname(__FILE__))
       next unless Dir.exist?(path)
 
-      context folder.to_s do
+      describe folder.to_s do
         Dir.foreach(path) do |file|
           next unless file.include?(".json")
 
@@ -45,7 +45,7 @@ RSpec.describe HTTP2::Header do
               wire = [c["wire"]].pack("H*").force_encoding(Encoding::BINARY)
               @emitted = @dc.decode(wire)
               headers = c["headers"].flat_map(&:to_a)
-              expect(@emitted).to match_array(headers)
+              assert_equal headers.sort, @emitted.sort
             end
           end
         end
@@ -53,7 +53,7 @@ RSpec.describe HTTP2::Header do
     end
   end
 
-  context "Compressor" do
+  describe "Compressor" do
     %w[
       LINEAR
       NAIVE
@@ -70,7 +70,7 @@ RSpec.describe HTTP2::Header do
           options.update(encoding_options)
           settings = HTTP2::Settings.new(**options)
 
-          context "with #{mode}#{huffman} mode and table_size #{table_size}" do
+          describe "with #{mode}#{huffman} mode and table_size #{table_size}" do
             path = File.expand_path("hpack-test-case/raw-data", File.dirname(__FILE__))
             Dir.foreach(path) do |file|
               next unless file.include?(".json")
@@ -85,7 +85,7 @@ RSpec.describe HTTP2::Header do
                   headers = c["headers"].flat_map(&:to_a)
                   wire = @cc.encode(headers)
                   decoded = @dc.decode(wire)
-                  expect(decoded).to match_array(headers)
+                  assert_equal headers.sort, decoded.sort
                 end
               end
             end

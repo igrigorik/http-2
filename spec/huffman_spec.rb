@@ -2,25 +2,25 @@
 
 require "helper"
 
-RSpec.describe HTTP2::Header::Huffman do
+describe HTTP2::Header::Huffman do
   huffman_examples = [ # plain, encoded
     ["www.example.com", "f1e3c2e5f23a6ba0ab90f4ff"],
     %w[no-cache a8eb10649cbf],
     ["Mon, 21 Oct 2013 20:13:21 GMT", "d07abe941054d444a8200595040b8166e082a62d1bff"]
   ]
-  context "encode" do
+  describe "encode" do
     let(:encoder) { HTTP2::Header::Huffman }
     huffman_examples.each do |plain, encoded|
       it "should encode #{plain} into #{encoded}" do
-        expect(encoder.encode(plain).unpack1("H*")).to eq encoded
+        assert_equal encoded, encoder.encode(plain).unpack1("H*")
       end
     end
   end
-  context "decode" do
+  describe "decode" do
     let(:encoder) { HTTP2::Header::Huffman }
     huffman_examples.each do |plain, encoded|
       it "should decode #{encoded} into #{plain}" do
-        expect(encoder.decode([encoded].pack("H*"))).to eq plain
+        assert_equal plain, encoder.decode([encoded].pack("H*"))
       end
     end
 
@@ -36,35 +36,39 @@ RSpec.describe HTTP2::Header::Huffman do
       it "should encode then decode '#{string}' into the same" do
         s = string.dup.force_encoding(Encoding::BINARY)
         encoded = encoder.encode(s)
-        expect(encoder.decode(encoded)).to eq s
+        assert_equal s, encoder.decode(encoded)
       end
     end
 
     it "should encode/decode all_possible 2-byte sequences" do
       (2**16).times do |n|
         str = [n].pack("V")[0, 2].force_encoding(Encoding::BINARY)
-        expect(encoder.decode(encoder.encode(str))).to eq str
+        assert_equal str, encoder.decode(encoder.encode(str))
       end
     end
 
     it "should raise when input is shorter than expected" do
       encoded = huffman_examples.first.last
       encoded = [encoded].pack("H*")
-      expect { encoder.decode(encoded[0...-1]) }.to raise_error(/EOS invalid/)
+      err = assert_raises(CompressionError) { encoder.decode(encoded[0...-1]) }
+      assert_match(/EOS invalid/, err.message)
     end
     it "should raise when input is not padded by 1s" do
       encoded = "f1e3c2e5f23a6ba0ab90f4fe" # note the fe at end
       encoded = [encoded].pack("H*")
-      expect { encoder.decode(encoded) }.to raise_error(/EOS invalid/)
+      err = assert_raises(CompressionError) { encoder.decode(encoded) }
+      assert_match(/EOS invalid/, err.message)
     end
     it "should raise when exceedingly padded" do
       encoded = "e7cf9bebe89b6fb16fa9b6ffff" # note the extra ff
       encoded = [encoded].pack("H*")
-      expect { encoder.decode(encoded) }.to raise_error(/EOS invalid/)
+      err = assert_raises(CompressionError) { encoder.decode(encoded) }
+      assert_match(/EOS invalid/, err.message)
     end
     it "should raise when EOS is explicitly encoded" do
       encoded = ["1c7fffffffff"].pack("H*") # a b EOS
-      expect { encoder.decode(encoded) }.to raise_error(/EOS found/)
+      err = assert_raises(CompressionError) { encoder.decode(encoded) }
+      assert_match(/EOS found/, err.message)
     end
   end
 end
