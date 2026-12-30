@@ -282,6 +282,18 @@ RSpec.describe HTTP2::Server do
       end
     end
 
+    it "should not accept pseudo-headers in a second HEADERS frame of an open stream" do
+      srv << CONNECTION_PREFACE_MAGIC
+      srv << f.generate(settings_frame)
+      comp = Compressor.new
+      srv << f.generate(headers_frame.merge(payload: comp.encode(REQUEST_HEADERS), flags: END_HEADERS))
+
+      expect do
+        srv << f.generate(headers_frame.merge(payload: comp.encode([%w[:method POST], %w[:path /admin]]),
+                                              flags: END_HEADERS | END_STREAM))
+      end.to raise_error(ProtocolError, /pseudo-header received in trailers/)
+    end
+
     it "should process connection management frames after GOAWAY" do
       srv << CONNECTION_PREFACE_MAGIC
       srv << f.generate(settings_frame)
