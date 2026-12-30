@@ -31,6 +31,12 @@ RSpec.describe HTTP2::Header do
         expect(buf).to eq [128 + 57, 10].pack("C*")
         expect(d.integer(buf, 0)).to eq 1337
       end
+
+      it "should fail to decode integers over 32 bit" do
+        over32bit_int = 4_294_967_296 # next after max 32bit int
+        buf = c.integer(over32bit_int, 0, buffer: "".b)
+        expect { d.integer(buf, 0) }.to raise_error(CompressionError)
+      end
     end
 
     context "string" do

@@ -30,7 +30,7 @@ module HTTP2
         @cc.max_table_size = size
       end
 
-      # Decodes integer value from provided +buffer+.
+      # Decodes integer value from provided +buffer+. The decoded integer must not be over 32 bits.
       def integer(buf, n)
         limit = (1 << n) - 1
         if n.zero?
@@ -45,6 +45,9 @@ module HTTP2
           m = 0
           while (byte = buf.getbyte(consumed))
             i += ((byte & 127) << m)
+
+            raise CompressionError, "integer overflow on addition" if i.bit_length > 32
+
             m += 7
             consumed += 1
             break if byte.nobits?(128)

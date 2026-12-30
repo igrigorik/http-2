@@ -1,3 +1,10 @@
+## master
+
+### Bugfixes
+
+* Add and enforce a max number of receivable continuation frames (which prevends a CONTINUATION flood attack with 0-length frames).
+* Raise an error if the hpack decoded integer is over 32 bits.
+
 ## 1.3.2
 
 ### Bugfixes

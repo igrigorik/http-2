@@ -168,6 +168,40 @@ RSpec.describe HTTP2::Server do
     end
   end
 
+  context "CONTINUATION flood" do
+    let(:srv) do
+      srv = Server.new
+      srv << CONNECTION_PREFACE_MAGIC
+      srv << f.generate(settings_frame)
+      srv
+    end
+    let(:headers) { f.generate(headers_frame.merge(flags: 0)) }
+
+    it "should close the connection on too many empty CONTINUATION frames" do
+      srv << headers
+      empty = f.generate(continuation_frame.merge(flags: 0, payload: ""))
+
+      expect do
+        (MAX_CONTINUATION_FRAMES + 1).times { srv << empty }
+      end.to raise_error(ProtocolError, /too many continuations/)
+      expect(srv.instance_variable_get(:@continuation).size).to be <= MAX_CONTINUATION_FRAMES + 2
+    end
+
+    it "should still accept a block split in a few small CONTINUATION frames" do
+      stream = nil
+      srv.on(:stream) { |s| stream = s }
+      payload = Compressor.new.encode(REQUEST_HEADERS)
+      first = payload[0, 4]
+      rest = payload[4..]
+      srv << f.generate(headers_frame.merge(flags: 0, payload: first))
+      rest.each_char.each_slice(4) do |chunk|
+        srv << f.generate(continuation_frame.merge(flags: 0, payload: chunk.join))
+      end
+      srv << f.generate(continuation_frame.merge(flags: END_HEADERS, payload: "".b))
+      expect(stream).not_to be_nil
+    end
+  end
+
   context "stream management" do
     it "should raise an error if receiving a header block over header list size" do
       srv << CONNECTION_PREFACE_MAGIC

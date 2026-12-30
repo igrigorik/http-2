@@ -7,6 +7,8 @@ module HTTP2
 
   DEFAULT_MAX_CONCURRENT_STREAMS: Integer
 
+  MAX_CONTINUATION_FRAMES: Integer
+
   EMPTY: []
   EMPTY_HASH: {}
 
