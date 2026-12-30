@@ -78,5 +78,9 @@ module HTTP2
     def verify_pseudo_headers(frame)
       _verify_pseudo_headers(frame, RESPONSE_MANDATORY_HEADERS)
     end
+
+    def verify_peer_stream(id)
+      connection_error(:protocol_error, msg: "HEADERS received on unopened stream #{id}")
+    end
   end
 end

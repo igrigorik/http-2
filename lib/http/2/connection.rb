@@ -300,6 +300,9 @@ module HTTP2
             if stream.nil? || # new stream
                # an idle stream was created by an earlier PRIORITY frame, and should therefore be validated.
                stream.state == :idle
+              # A server never opens streams with HEADERS+.
+              verify_peer_stream(stream_id)
+
               verify_pseudo_headers(frame)
 
               verify_stream_order(stream_id)
@@ -867,6 +870,8 @@ module HTTP2
       @state = :closed
       @closed_since = Process.clock_gettime(Process::CLOCK_MONOTONIC)
     end
+
+    def verify_peer_stream(_id); end
 
     def verify_stream_order(id)
       return unless id.odd?
