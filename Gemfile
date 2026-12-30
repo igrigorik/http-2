@@ -11,7 +11,10 @@ group :development do
   gem "pry-byebug", platform: :mri
   if RUBY_VERSION >= "3.0.0"
     gem "rubocop"
+    gem "rubocop-minitest"
+    gem "rubocop-on-rbs"
     gem "rubocop-performance"
+    gem "rubocop-thread_safety"
   end
   gem "irb" if RUBY_VERSION >= "4.0.0"
 end

@@ -3,7 +3,7 @@
 module HTTP2
   # Stream, connection, and compressor exceptions.
   module Error
-    @types = {}
+    @types = {} # rubocop:disable ThreadSafety/MutableClassInstanceVariable
 
     class << self
       attr_reader :types

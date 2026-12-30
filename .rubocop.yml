@@ -1,7 +1,10 @@
 inherit_from: .rubocop_todo.yml
 
 plugins:
+  - rubocop-minitest
+  - rubocop-on-rbs
   - rubocop-performance
+  - rubocop-thread_safety
 
 AllCops:
   NewCops: enable
@@ -112,3 +115,7 @@ Metrics/CollectionLiteralLength:
 
 Metrics/ParameterLists:
   Enabled: false
+
+ThreadSafety/NewThread:
+  Exclude:
+    - 'example/**/*'

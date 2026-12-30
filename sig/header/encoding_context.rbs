@@ -13,7 +13,6 @@ module HTTP2
 
       UPPER: Regexp
 
-
       attr_reader table: Array[header_pair]
 
       attr_reader settings: Settings
@@ -48,7 +47,7 @@ module HTTP2
 
       def max_table_size=: (Integer) -> void
 
-      def listen_on_table: { () -> void } -> void
+      def listen_on_table: () { () -> void } -> void
 
       private
 

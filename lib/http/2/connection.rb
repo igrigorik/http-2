@@ -461,12 +461,10 @@ module HTTP2
 
       case frame_type
       when :data
-        #: @type var frame: data_frame
         send_data(frame, true)
       when :headers, :push_promise
         # HEADERS and PUSH_PROMISE may generate CONTINUATION. Also send
         # RST_STREAM that are not protocol errors
-        #: @type var frame: headers_frame | push_promise_frame
         encode_headers(frame) # HEADERS and PUSH_PROMISE may create more than one frame
       else
         if frame_type == :rst_stream && frame[:error] == :protocol_error
@@ -475,7 +473,6 @@ module HTTP2
 
           goaway(:protocol_error)
         end
-        #: @type var frame: connection_frame
         encode(frame)
       end
     end
@@ -764,7 +761,6 @@ module HTTP2
         connection_error(:compression_error, e: e)
       end
 
-      #: @type var payload: String
       headers_frame[:payload] = payload
 
       max_frame_size = @remote_settings.settings_max_frame_size
