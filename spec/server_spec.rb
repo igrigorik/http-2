@@ -245,6 +245,43 @@ RSpec.describe HTTP2::Server do
       expect(streams.last.weight).to eq 30
     end
 
+    context "when PRIORITY frame pre-creates the stream" do
+      before do
+        srv << CONNECTION_PREFACE_MAGIC
+        srv << f.generate(settings_frame)
+      end
+
+      let(:invalid_headers) { Compressor.new.encode([%w[x-foo bar]]) }
+
+      it "should still validate the pseudo-headers of the HEADERS which opens it" do
+        streams = []
+        srv.on(:stream) { |stream| streams << stream }
+        srv << f.generate(priority_frame.merge(stream: 1))
+
+        expect do
+          srv << f.generate(headers_frame.merge(payload: invalid_headers))
+        end.to raise_error(ProtocolError, /invalid pseudo-headers/)
+        expect(streams).to be_empty
+      end
+
+      it "should still validate the stream order of the HEADERS which opens it" do
+        srv << f.generate(priority_frame.merge(stream: 3))
+        srv << f.generate(priority_frame.merge(stream: 1))
+        srv << f.generate(headers_frame.merge(stream: 3))
+
+        expect { srv << f.generate(headers_frame.merge(stream: 1)) }.to raise_error(ProtocolError, /smaller than previous/)
+      end
+
+      it "should not run the validation again for HEADERS on an already opened stream" do
+        srv << f.generate(priority_frame.merge(stream: 1))
+        srv << f.generate(headers_frame.merge(flags: END_HEADERS))
+        # trailers carry no pseudo-headers
+        expect do
+          srv << f.generate(headers_frame.merge(flags: END_HEADERS | END_STREAM, payload: invalid_headers))
+        end.not_to raise_error
+      end
+    end
+
     it "should process connection management frames after GOAWAY" do
       srv << CONNECTION_PREFACE_MAGIC
       srv << f.generate(settings_frame)

@@ -296,7 +296,10 @@ module HTTP2
             # frames the peer may have sent before receiving the RST_STREAM MUST be ignored (Section 5.1).
             next if @streams_locally_reset.key?(stream_id)
 
-            unless (stream = @streams[stream_id])
+            stream = @streams[stream_id]
+            if stream.nil? || # new stream
+               # an idle stream was created by an earlier PRIORITY frame, and should therefore be validated.
+               stream.state == :idle
               verify_pseudo_headers(frame)
 
               verify_stream_order(stream_id)
@@ -310,7 +313,7 @@ module HTTP2
                 priority = frame.slice(:weight, :dependency, :exclusive)
               end
 
-              stream = activate_stream(id: stream_id, **priority)
+              stream ||= activate_stream(id: stream_id, **priority)
             end
 
             # streams are only emitted in a non-idle state.
