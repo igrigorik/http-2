@@ -1,9 +1,14 @@
-## master
+## main
 
 ### Bugfixes
 
 * Add and enforce a max number of receivable continuation frames (which prevends a CONTINUATION flood attack with 0-length frames).
 * Raise an error if the hpack decoded integer is over 32 bits.
+* Validate previously created (via PRIORITY frame) streams on first HEADERS.
+* Raise error if trailer headers contain pseudo-headers.
+* The setting custom max header list size should be set for local settings.
+* Do not allow a server to create streams on clients when sending a HEADERS frame.
+* Raise a protocol error if a request stream with payload and a content-length header closes before writing the whole payload.
 
 ## 1.3.2
 
