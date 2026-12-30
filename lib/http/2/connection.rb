@@ -10,6 +10,9 @@ module HTTP2
   # Default stream_limit
   DEFAULT_MAX_CONCURRENT_STREAMS = 100
 
+  # Maximum number of frames (HEADERS/PUSH_PROMISE plus CONTINUATIONs) accepted for a single header block.
+  MAX_CONTINUATION_FRAMES = 128
+
   # Default connection "fast-fail" preamble string as defined by the spec.
   CONNECTION_PREFACE_MAGIC = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
 
@@ -232,7 +235,9 @@ module HTTP2
             # prevent HTTP/2 CONTINUATION FLOOD
             # same heuristic as the one from HAProxy: https://www.haproxy.com/blog/haproxy-is-resilient-to-the-http-2-continuation-flood
             # different mitigation (connection closed, instead of 400 response)
-            unless @continuation_size < @local_settings.settings_max_frame_size
+            # the frame count is bounded as well, as empty CONTINUATION frames add nothing to the size
+            if @continuation_size >= @local_settings.settings_max_frame_size ||
+               @continuation.size > MAX_CONTINUATION_FRAMES
               connection_error(:protocol_error,
                                msg: "too many continuations received")
             end
