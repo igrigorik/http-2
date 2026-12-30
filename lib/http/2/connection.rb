@@ -909,7 +909,7 @@ module HTTP2
       @error = error
       msg ||= e ? e.message : "protocol error"
       backtrace = e ? e.backtrace : nil
-      raise Error.types[error], msg, backtrace
+      raise Error::CODES.fetch(error), msg, backtrace
     end
     alias error connection_error
 

@@ -3,23 +3,7 @@
 module HTTP2
   # Stream, connection, and compressor exceptions.
   module Error
-    @types = {} # rubocop:disable ThreadSafety/MutableClassInstanceVariable
-
-    class << self
-      attr_reader :types
-    end
-
     class Error < StandardError
-      def self.inherited(klass)
-        super
-
-        type = klass.name or return
-
-        type = type.split("::").last or return
-
-        type = type.gsub(/([^\^])([A-Z])/, '\1_\2').downcase.to_sym
-        HTTP2::Error.types[type] = klass
-      end
     end
 
     # Raised if connection header is missing or invalid indicating that
@@ -62,6 +46,17 @@ module HTTP2
 
     class FrameSizeError < Error; end
 
-    @types.freeze
+    # Maps the error code symbols to the exception raised for them.
+    CODES = {
+      handshake_error: HandshakeError,
+      protocol_error: ProtocolError,
+      compression_error: CompressionError,
+      flow_control_error: FlowControlError,
+      internal_error: InternalError,
+      stream_closed: StreamClosed,
+      connection_closed: ConnectionClosed,
+      stream_limit_exceeded: StreamLimitExceeded,
+      frame_size_error: FrameSizeError
+    }.freeze
   end
 end

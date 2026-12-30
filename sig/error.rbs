@@ -1,7 +1,5 @@
 module HTTP2
   module Error
-    def self?.types: () -> Hash[Symbol, singleton(Error)]
-
     class Error < StandardError
     end
 
@@ -31,5 +29,7 @@ module HTTP2
 
     class FrameSizeError < Error
     end
+
+    CODES: Hash[Symbol, singleton(Error)]
   end
 end
