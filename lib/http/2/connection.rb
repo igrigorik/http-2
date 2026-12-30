@@ -712,13 +712,8 @@ module HTTP2
           @framer.remote_max_frame_size = v
 
         when :settings_max_header_list_size
-          case side
-          when :remote
-            @decompressor.max_header_list_size = v
-            # when :local
-            # not enforcing this on the client side
-          end
-          # else # ignore unknown settings
+          # limit for the header lists we accept.
+          @decompressor.max_header_list_size = v if side == :local
         end
       end
 

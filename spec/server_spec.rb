@@ -203,15 +203,49 @@ RSpec.describe HTTP2::Server do
   end
 
   context "stream management" do
-    it "should raise an error if receiving a header block over header list size" do
+    it "should raise an error if receiving a header block over the local header list size" do
+      srv = Server.new(settings_max_header_list_size: 128)
+      srv << CONNECTION_PREFACE_MAGIC
+      srv << f.generate(settings_frame)
+
+      expect do
+        srv << f.generate(headers_frame)
+      end.to raise_error(HTTP2::Error::ProtocolError, /header list exceeds/)
+    end
+
+    it "should apply the local header list size renegotiated via SETTINGS once acknowledged" do
+      srv << CONNECTION_PREFACE_MAGIC
+      srv << f.generate(settings_frame)
+      srv << f.generate(settings_frame.merge(flags: ACK, payload: [])) # acknowledges the initial settings
+      srv.settings(settings_max_header_list_size: 128)
+      srv << f.generate(settings_frame.merge(flags: ACK, payload: []))
+
+      expect do
+        srv << f.generate(headers_frame)
+      end.to raise_error(HTTP2::Error::ProtocolError, /header list exceeds/)
+    end
+
+    it "should not let the peer's header list size setting change the local limit" do
+      srv = Server.new(settings_max_header_list_size: 8192)
+      srv << CONNECTION_PREFACE_MAGIC
+      settings = settings_frame
+      settings[:payload] << [:settings_max_header_list_size, 0xffffffff]
+      srv << f.generate(settings)
+      comp = Compressor.new
+      big = REQUEST_HEADERS + [["x-big", "a" * 9000]]
+
+      expect do
+        srv << f.generate(headers_frame.merge(payload: comp.encode(big)))
+      end.to raise_error(HTTP2::Error::ProtocolError, /header list exceeds/)
+    end
+
+    it "should not let a small peer header list size setting reject headers within the local limit" do
       srv << CONNECTION_PREFACE_MAGIC
       settings = settings_frame
       settings[:payload] << [:settings_max_header_list_size, 128]
       srv << f.generate(settings)
 
-      expect do
-        srv << f.generate(headers_frame)
-      end.to raise_error(HTTP2::Error::ProtocolError)
+      expect { srv << f.generate(headers_frame) }.not_to raise_error
     end
 
     it "should initialize stream with HEADERS priority value" do
