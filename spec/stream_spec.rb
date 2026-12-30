@@ -688,11 +688,7 @@ RSpec.describe HTTP2::Stream do
 
     it "should not update window when data received is less than half of maximum local window size" do
       data = data_frame
-      datalen = data[:payload].bytesize
-      expect(stream).not_to receive(:send) do |frame|
-        expect(frame[:type]).to eq :window_update
-        expect(frame[:increment]).to eq datalen
-      end
+      expect(stream).not_to receive(:send)
       stream.receive headers_frame
       stream.receive data
     end
