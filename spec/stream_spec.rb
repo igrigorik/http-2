@@ -819,6 +819,17 @@ RSpec.describe HTTP2::Stream do
     end
   end
 
+  context "client receiving a response to HEAD" do
+    it "should accept a response announcing content-length without DATA" do
+      stream.send headers_frame.merge(flags: END_HEADERS | END_STREAM)
+
+      expect do
+        stream.receive headers_frame.merge(flags: END_HEADERS | END_STREAM, payload: RESPONSE_HEADERS + [%w[content-length 4]],
+                                           status: 200, content_length: 4)
+      end.to_not raise_error
+    end
+  end
+
   context "trailers" do
     let(:announce_trailers) do
       headers_frame.merge(payload: RESPONSE_HEADERS + [%w[trailer grpc-status]], status: 200, trailer: ["grpc-status"])
@@ -839,6 +850,37 @@ RSpec.describe HTTP2::Stream do
       end.to_not raise_error
       expect(trailers).to eq [%w[grpc-status 0]]
       expect(stream.state).to eq :half_closed_remote
+    end
+
+    it "should raise error on pseudo-headers in trailers after DATA" do
+      stream.receive headers_frame.merge(payload: RESPONSE_HEADERS, status: 200)
+      stream.receive data_frame.merge(flags: 0)
+
+      expect do
+        stream.receive headers_frame.merge(flags: END_HEADERS | END_STREAM, payload: [%w[:status 500]])
+      end.to raise_error(ProtocolError, /pseudo-header received in trailers/)
+    end
+
+    it "should raise error on pseudo-headers in trailers received before any DATA" do
+      stream.receive headers_frame.merge(payload: RESPONSE_HEADERS, status: 200)
+
+      expect do
+        stream.receive headers_frame.merge(flags: END_HEADERS | END_STREAM, payload: [%w[:status 500]])
+      end.to raise_error(ProtocolError, /pseudo-header received in trailers/)
+    end
+
+    it "should accept pseudo-headers in the final response following an informational one" do
+      headers = []
+      stream.on(:headers) { |h| headers << h }
+      stream.receive headers_frame.merge(payload: [%w[:status 103]], status: 103)
+      expect do
+        stream.receive headers_frame.merge(payload: RESPONSE_HEADERS, status: 200)
+      end.to_not raise_error
+      expect(headers.size).to eq 2
+
+      expect do
+        stream.receive headers_frame.merge(flags: END_HEADERS | END_STREAM, payload: [%w[:status 500]])
+      end.to raise_error(ProtocolError, /pseudo-header received in trailers/)
     end
 
     it "should raise error on trailers which do not end the stream" do

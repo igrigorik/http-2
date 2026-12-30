@@ -94,7 +94,7 @@ module HTTP2
       @remote_window = connection.remote_settings.settings_initial_window_size
       @parent = parent
       @state  = state
-      @error = @_waiting_on_trailers = @received_data = @activated = false
+      @error = @received_data = @activated = false
       @closed = @_method = @_content_length = @_status_code = @_trailers = nil
 
       on(:window) { |v| @remote_window = v }
@@ -131,20 +131,22 @@ module HTTP2
         # @type var frame: headers_frame
         stream_error(:stream_closed) if (@state == :closed && @closed != :local_rst) ||
                                         @state == :remote_closed
+        # any header block after the final one (a request, or a non-informational response) is a trailer.
+        trailer_block = @_trailers || @_method || (@_status_code && @_status_code >= 200)
         @_method ||= frame[:method]
-        @_status_code ||= frame[:status]
+        # 1xx precedes the final status code, override if so.
+        status_code = @_status_code = frame.fetch(:status, @_status_code)
         @_content_length ||= frame[:content_length]
         @_trailers ||= frame[:trailer]
-        if @_waiting_on_trailers ||
+        if trailer_block ||
            (@received_data &&
-               (!@_status_code || @_status_code >= 200))
+               (status_code.nil? || status_code >= 200))
 
           # An endpoint that receives a HEADERS frame without the END_STREAM flag set after receiving a final
           # (non-informational) status code MUST treat the corresponding request or response as malformed.
           verify_trailers(frame)
         end
         emit(:headers, frame[:payload]) unless frame[:ignore]
-        @_waiting_on_trailers = !@_trailers.nil?
       when :push_promise
         emit(:promise_headers, frame[:payload]) unless frame[:ignore]
       when :continuation
@@ -165,22 +167,31 @@ module HTTP2
         emit(frame_type, frame) if !frame[:origin] || frame[:origin].empty?
       end
 
+      verify_content_length_consumed(frame)
+
       complete_transition(frame)
     end
     alias << receive
 
     def verify_trailers(frame)
       stream_error(:protocol_error, msg: "trailer headers frame must close the stream") unless end_stream?(frame)
-      return unless @_trailers
 
       trailers = frame[:payload]
       return unless trailers.respond_to?(:each)
 
       trailers.each do |field, _| # rubocop:disable Style/HashEachMethods
-        @_trailers.delete(field)
-        break if @_trailers.empty?
+        stream_error(:protocol_error, msg: "pseudo-header received in trailers: #{field}") if field.start_with?(":")
+
+        @_trailers&.delete(field)
       end
-      stream_error(:protocol_error, msg: "didn't receive all expected trailer headers") unless @_trailers.empty?
+      stream_error(:protocol_error, msg: "didn't receive all expected trailer headers") if @_trailers&.any?
+    end
+
+    # A request which ends with less data than announced in its content-length is malformed (RFC 9113, 8.1.1).
+    def verify_content_length_consumed(frame)
+      return unless @_method && @_content_length&.positive? && end_stream?(frame)
+
+      stream_error(:protocol_error, msg: "received less data than what was defined in content-length")
     end
 
     def calculate_content_length(data_length)

@@ -96,6 +96,8 @@ module HTTP2
 
     def activate_stream: (id: Integer, ?max_concurrent_streams: Integer, **untyped) -> Stream
 
+    def verify_peer_stream: (Integer id) -> void
+
     def verify_stream_order: (Integer id) -> void
 
     def verify_pseudo_headers: (headers_frame | push_promise_frame) -> void

@@ -203,15 +203,49 @@ RSpec.describe HTTP2::Server do
   end
 
   context "stream management" do
-    it "should raise an error if receiving a header block over header list size" do
+    it "should raise an error if receiving a header block over the local header list size" do
+      srv = Server.new(settings_max_header_list_size: 128)
+      srv << CONNECTION_PREFACE_MAGIC
+      srv << f.generate(settings_frame)
+
+      expect do
+        srv << f.generate(headers_frame)
+      end.to raise_error(HTTP2::Error::ProtocolError, /header list exceeds/)
+    end
+
+    it "should apply the local header list size renegotiated via SETTINGS once acknowledged" do
+      srv << CONNECTION_PREFACE_MAGIC
+      srv << f.generate(settings_frame)
+      srv << f.generate(settings_frame.merge(flags: ACK, payload: [])) # acknowledges the initial settings
+      srv.settings(settings_max_header_list_size: 128)
+      srv << f.generate(settings_frame.merge(flags: ACK, payload: []))
+
+      expect do
+        srv << f.generate(headers_frame)
+      end.to raise_error(HTTP2::Error::ProtocolError, /header list exceeds/)
+    end
+
+    it "should not let the peer's header list size setting change the local limit" do
+      srv = Server.new(settings_max_header_list_size: 8192)
+      srv << CONNECTION_PREFACE_MAGIC
+      settings = settings_frame
+      settings[:payload] << [:settings_max_header_list_size, 0xffffffff]
+      srv << f.generate(settings)
+      comp = Compressor.new
+      big = REQUEST_HEADERS + [["x-big", "a" * 9000]]
+
+      expect do
+        srv << f.generate(headers_frame.merge(payload: comp.encode(big)))
+      end.to raise_error(HTTP2::Error::ProtocolError, /header list exceeds/)
+    end
+
+    it "should not let a small peer header list size setting reject headers within the local limit" do
       srv << CONNECTION_PREFACE_MAGIC
       settings = settings_frame
       settings[:payload] << [:settings_max_header_list_size, 128]
       srv << f.generate(settings)
 
-      expect do
-        srv << f.generate(headers_frame)
-      end.to raise_error(HTTP2::Error::ProtocolError)
+      expect { srv << f.generate(headers_frame) }.not_to raise_error
     end
 
     it "should initialize stream with HEADERS priority value" do
@@ -243,6 +277,91 @@ RSpec.describe HTTP2::Server do
 
       expect(streams).not_to be_empty
       expect(streams.last.weight).to eq 30
+    end
+
+    context "when PRIORITY frame pre-creates the stream" do
+      before do
+        srv << CONNECTION_PREFACE_MAGIC
+        srv << f.generate(settings_frame)
+      end
+
+      let(:invalid_headers) { Compressor.new.encode([%w[x-foo bar]]) }
+
+      it "should still validate the pseudo-headers of the HEADERS which opens it" do
+        streams = []
+        srv.on(:stream) { |stream| streams << stream }
+        srv << f.generate(priority_frame.merge(stream: 1))
+
+        expect do
+          srv << f.generate(headers_frame.merge(payload: invalid_headers))
+        end.to raise_error(ProtocolError, /invalid pseudo-headers/)
+        expect(streams).to be_empty
+      end
+
+      it "should still validate the stream order of the HEADERS which opens it" do
+        srv << f.generate(priority_frame.merge(stream: 3))
+        srv << f.generate(priority_frame.merge(stream: 1))
+        srv << f.generate(headers_frame.merge(stream: 3))
+
+        expect { srv << f.generate(headers_frame.merge(stream: 1)) }.to raise_error(ProtocolError, /smaller than previous/)
+      end
+
+      it "should not run the validation again for HEADERS on an already opened stream" do
+        srv << f.generate(priority_frame.merge(stream: 1))
+        srv << f.generate(headers_frame.merge(flags: END_HEADERS))
+        # trailers carry no pseudo-headers
+        expect do
+          srv << f.generate(headers_frame.merge(flags: END_HEADERS | END_STREAM, payload: invalid_headers))
+        end.not_to raise_error
+      end
+    end
+
+    it "should not accept pseudo-headers in a second HEADERS frame of an open stream" do
+      srv << CONNECTION_PREFACE_MAGIC
+      srv << f.generate(settings_frame)
+      comp = Compressor.new
+      srv << f.generate(headers_frame.merge(payload: comp.encode(REQUEST_HEADERS), flags: END_HEADERS))
+
+      expect do
+        srv << f.generate(headers_frame.merge(payload: comp.encode([%w[:method POST], %w[:path /admin]]),
+                                              flags: END_HEADERS | END_STREAM))
+      end.to raise_error(ProtocolError, /pseudo-header received in trailers/)
+    end
+
+    context "request content-length" do
+      let(:comp) { Compressor.new }
+      let(:srv) do
+        srv = Server.new
+        srv << CONNECTION_PREFACE_MAGIC
+        srv << f.generate(settings_frame)
+        srv
+      end
+
+      def request(content_length, flags: END_HEADERS)
+        headers_frame.merge(payload: comp.encode(REQUEST_HEADERS + [["content-length", content_length.to_s]]), flags: flags)
+      end
+
+      it "should raise error on a request ending without any of the announced DATA" do
+        expect do
+          srv << f.generate(request(100, flags: END_HEADERS | END_STREAM))
+        end.to raise_error(ProtocolError, /less data than/)
+      end
+
+      it "should raise error on a request ending with less DATA than announced" do
+        srv << f.generate(request(100))
+        expect do
+          srv << f.generate(data_frame.merge(payload: "abc", flags: END_STREAM))
+        end.to raise_error(ProtocolError, /less data than/)
+      end
+
+      it "should accept a request ending with exactly the announced DATA" do
+        srv << f.generate(request(3))
+        expect { srv << f.generate(data_frame.merge(payload: "abc", flags: END_STREAM)) }.not_to raise_error
+      end
+
+      it "should accept a request with content-length 0 and no DATA" do
+        expect { srv << f.generate(request(0, flags: END_HEADERS | END_STREAM)) }.not_to raise_error
+      end
     end
 
     it "should process connection management frames after GOAWAY" do

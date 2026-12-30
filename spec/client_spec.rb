@@ -775,6 +775,50 @@ RSpec.describe HTTP2::Client do
       expect(client.remote_window).to eq DEFAULT_FLOW_WINDOW + 2000
     end
 
+    context "HEADERS on streams which were not opened" do
+      let(:response) { headers_frame.merge(payload: Compressor.new.encode(RESPONSE_HEADERS)) }
+
+      it "should raise error on HEADERS for an odd stream the client did not open" do
+        expect { client << f.generate(response.merge(stream: 1)) }.to raise_error(ProtocolError, /unopened stream/)
+      end
+
+      it "should raise error on HEADERS for an even stream which was not promised" do
+        expect { client << f.generate(response.merge(stream: 2)) }.to raise_error(ProtocolError, /unopened stream/)
+      end
+
+      it "should raise error on HEADERS for a stream the client created, but did not send HEADERS for yet" do
+        stream = client.new_stream
+        expect { client << f.generate(response.merge(stream: stream.id)) }.to raise_error(ProtocolError, /unopened stream/)
+      end
+
+      it "should not let the server take over stream ids the client will use next" do
+        expect { client << f.generate(response.merge(stream: 1)) }.to raise_error(ProtocolError)
+        expect(client.instance_variable_get(:@streams)).to be_empty
+      end
+
+      it "should accept HEADERS for a stream the client opened" do
+        stream = client.new_stream
+        stream.send headers_frame
+        headers = nil
+        stream.on(:headers) { |h| headers = h }
+
+        expect { client << f.generate(response.merge(stream: stream.id)) }.not_to raise_error
+        expect(headers).to eq RESPONSE_HEADERS
+      end
+
+      it "should accept HEADERS for a promised stream" do
+        stream = client.new_stream
+        stream.send headers_frame
+        promise = nil
+        client.on(:promise) { |s| promise = s }
+        client << f.generate(push_promise_frame.merge(stream: stream.id, promise_stream: 2,
+                                                      payload: Compressor.new.encode(REQUEST_HEADERS)))
+
+        expect { client << f.generate(response.merge(stream: 2)) }.not_to raise_error
+        expect(promise).not_to be_nil
+      end
+    end
+
     it "should decompress header blocks regardless of stream state" do
       req_headers = [
         %w[:status 200],
@@ -782,7 +826,9 @@ RSpec.describe HTTP2::Client do
       ]
 
       cc = Compressor.new
-      headers = headers_frame.merge(stream: 2)
+      stream = client.new_stream
+      stream.send headers_frame
+      headers = headers_frame.merge(stream: stream.id)
       headers[:payload] = cc.encode(req_headers)
 
       client.on(:stream) do |stream|
@@ -801,17 +847,19 @@ RSpec.describe HTTP2::Client do
       ]
 
       cc = Compressor.new
+      stream = client.new_stream
+      stream.send headers_frame
       h1 = headers_frame
       h2 = continuation_frame
 
       # Header block fragment might not complete for decompression
       payload = cc.encode(req_headers)
       h1[:payload] = payload.slice!(0, payload.size / 2) # first half
-      h1[:stream] = 2
+      h1[:stream] = stream.id
       h1[:flags] = 0
 
       h2[:payload] = payload # the remaining
-      h2[:stream] = 2
+      h2[:stream] = stream.id
 
       client.on(:stream) do |stream|
         expect(stream).to receive(:<<) do |frame|

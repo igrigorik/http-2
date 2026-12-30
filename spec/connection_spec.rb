@@ -71,10 +71,9 @@ RSpec.describe HTTP2::Connection do
         stream.on(:headers) { |h| result = h }
       end
 
-      srv = Server.new
-      srv.on(:frame) { |bytes| conn << bytes }
-      stream = srv.new_stream
-      stream.headers(input)
+      stream = conn.new_stream
+      stream.send headers_frame
+      conn << f.generate(headers_frame.merge(stream: stream.id, payload: Compressor.new.encode(input)))
 
       expect(result).to eq expected
     end
