@@ -819,6 +819,35 @@ RSpec.describe HTTP2::Client do
       end
     end
 
+    context "#verify_pseudo_headers" do
+      def verify(headers)
+        client.__send__(:verify_pseudo_headers, headers_frame.merge(payload: headers))
+      end
+
+      it "should accept a response with :status as its only pseudo-header" do
+        expect { verify(RESPONSE_HEADERS) }.not_to raise_error
+        expect { verify([%w[:status 200], %w[x-foo bar]]) }.not_to raise_error
+      end
+
+      it "should accept header blocks which were not decoded yet" do
+        expect { verify(Compressor.new.encode(RESPONSE_HEADERS)) }.not_to raise_error
+      end
+
+      it "should raise error on a response without :status" do
+        expect { verify([%w[x-foo bar]]) }.to raise_error(ProtocolError, /invalid pseudo-headers/)
+        expect { verify([]) }.to raise_error(ProtocolError, /invalid pseudo-headers/)
+      end
+
+      it "should raise error on a response with request pseudo-headers" do
+        expect { verify(REQUEST_HEADERS) }.to raise_error(ProtocolError, /invalid pseudo-headers/)
+        expect { verify([*RESPONSE_HEADERS, %w[:method GET]]) }.to raise_error(ProtocolError, /invalid pseudo-headers/)
+      end
+
+      it "should raise error on a response with an empty :path" do
+        expect { verify([*RESPONSE_HEADERS, [":path", ""]]) }.to raise_error(ProtocolError, /path is empty/)
+      end
+    end
+
     it "should decompress header blocks regardless of stream state" do
       req_headers = [
         %w[:status 200],
