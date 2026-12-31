@@ -132,13 +132,13 @@ module HuffmanTable
 
               emit = bytes.first
             end
-            "[#{emit.inspect}, #{state_id.fetch(transition.node)}]"
+            "[#{emit.inspect}, #{state_id.fetch(transition.node)}].freeze"
           end.join(", ")
           f.print(string)
-          f.print "],\n"
+          f.print "].freeze,\n"
         end
         f.print <<~TAILER
-                ].each { |arr| arr.each { |subarr| subarr.freeze }.freeze }.freeze
+                ].freeze
               end
             end
           end
