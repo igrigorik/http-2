@@ -5,6 +5,7 @@ plugins:
   - rubocop-on-rbs
   - rubocop-performance
   - rubocop-thread_safety
+  - rubocop_spinel
 
 AllCops:
   NewCops: enable
@@ -119,3 +120,10 @@ Metrics/ParameterLists:
 ThreadSafety/NewThread:
   Exclude:
     - 'example/**/*'
+
+# Only the library code is meant to be Spinel compatible (the few exceptions are disabled inline).
+Spinel/Unsupported:
+  Exclude:
+    - 'spec/**/*'
+    - 'example/**/*'
+    - 'tasks/**/*'

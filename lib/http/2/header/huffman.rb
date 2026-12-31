@@ -13,8 +13,8 @@ module HTTP2
       module_function
 
       include Error
-      extend PackingExtensions
-      extend BufferUtils
+      extend PackingExtensions # rubocop:disable Spinel/Unsupported -- this is supported, spinel can compile and run
+      extend BufferUtils # rubocop:disable Spinel/Unsupported -- this is supported, spinel can compile and run
 
       BITS_AT_ONCE = 4
       EOS = 256
