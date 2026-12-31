@@ -72,7 +72,7 @@ describe HTTP2::Connection do
       end
 
       stream = conn.new_stream
-      stream.send headers_frame
+      stream.send_frame headers_frame
       conn << f.generate(headers_frame.merge(stream: stream.id, payload: Compressor.new.encode(input)))
 
       assert_equal expected, result

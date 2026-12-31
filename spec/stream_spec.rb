@@ -30,7 +30,7 @@ describe HTTP2::Stream do
 
     describe "idle" do
       it "should transition to open on sent HEADERS" do
-        stream.send headers_frame
+        stream.send_frame headers_frame
         assert_equal :open, stream.state
       end
       it "should transition to open on received HEADERS" do
@@ -38,7 +38,7 @@ describe HTTP2::Stream do
         assert_equal :open, stream.state
       end
       it "should transition to reserved (local) on sent PUSH_PROMISE" do
-        stream.send push_promise_frame
+        stream.send_frame push_promise_frame
         assert_equal :reserved_local, stream.state
       end
       it "should transition to reserved (remote) on received PUSH_PROMISE" do
@@ -46,20 +46,20 @@ describe HTTP2::Stream do
         assert_equal :reserved_remote, stream.state
       end
       it "should reprioritize stream on sent PRIORITY" do
-        stream.send priority_frame
+        stream.send_frame priority_frame
         assert_equal 20, stream.weight
       end
       it "should reprioritize stream on received PRIORITY" do
-        stream.send priority_frame
+        stream.send_frame priority_frame
         assert_equal 20, stream.weight
       end
       it "should transition to closed on sent RST_STREAM" do
-        stream.send rst_stream_frame
+        stream.send_frame rst_stream_frame
         assert_equal :closed, stream.state
         assert_equal :local_rst, stream.closed
       end
       it "should raise error if sending invalid frames" do
-        assert_raises(InternalError) { stream.send window_update_frame }
+        assert_raises(InternalError) { stream.send_frame window_update_frame }
       end
       it "should raise error on receipt of invalid frames" do
         assert_raises(ProtocolError) { stream.receive data_frame }
@@ -67,19 +67,19 @@ describe HTTP2::Stream do
     end
 
     describe "reserved (local)" do
-      before { stream.send push_promise_frame }
+      before { stream.send_frame push_promise_frame }
 
       it "should transition on sent PUSH_PROMISE" do
         assert_equal :reserved_local, stream.state
       end
 
       it "should allow HEADERS to be sent" do
-        stream.send headers_frame
+        stream.send_frame headers_frame
       end
 
       it "should raise error if sending invalid frames" do
         stream_frame_types.reject { |frame| %i[headers rst_stream priority].include?(frame[:type]) }.each do |type|
-          assert_raises(InternalError) { stream.dup.send type }
+          assert_raises(InternalError) { stream.dup.send_frame type }
         end
       end
 
@@ -91,7 +91,7 @@ describe HTTP2::Stream do
       end
 
       it "should transition to half closed (remote) on sent HEADERS" do
-        stream.send headers_frame
+        stream.send_frame headers_frame
         assert_equal :half_closed_remote, stream.state
       end
 
@@ -111,7 +111,7 @@ describe HTTP2::Stream do
       end
 
       it "should reprioritize stream on sent PRIORITY" do
-        stream.send priority_frame
+        stream.send_frame priority_frame
         assert_equal 20, stream.weight
       end
 
@@ -135,7 +135,7 @@ describe HTTP2::Stream do
 
       it "should raise error if sending invalid frames" do
         stream_frame_types.reject { |frame| %i[priority rst_stream window_update].include?(frame[:type]) }.each do |type|
-          assert_raises(InternalError) { stream.dup.send type }
+          assert_raises(InternalError) { stream.dup.send_frame type }
         end
       end
 
@@ -161,7 +161,7 @@ describe HTTP2::Stream do
       end
 
       it "should reprioritize stream on PRIORITY" do
-        stream.send priority_frame
+        stream.send_frame priority_frame
         assert_equal 20, stream.weight
       end
 
@@ -171,7 +171,7 @@ describe HTTP2::Stream do
       end
 
       it "should increment local_window on sent WINDOW_UPDATE" do
-        stream.send window_update_frame
+        stream.send_frame window_update_frame
         assert_equal DEFAULT_FLOW_WINDOW + window_update_frame[:increment], stream.local_window
       end
     end
@@ -181,7 +181,7 @@ describe HTTP2::Stream do
 
       it "should allow any valid frames types to be sent" do
         stream_frame_types.each do |type|
-          stream.dup.send type
+          stream.dup.send_frame type
         end
       end
 
@@ -195,7 +195,7 @@ describe HTTP2::Stream do
         [data_frame, headers_frame].each do |frame|
           s = stream.dup
 
-          s.send frame.merge(flags: END_STREAM)
+          s.send_frame frame.merge(flags: END_STREAM)
           assert_equal :half_closed_local, s.state
         end
       end
@@ -225,7 +225,7 @@ describe HTTP2::Stream do
         hclose = headers_frame
         hclose[:flags] = END_STREAM
 
-        s.send hclose
+        s.send_frame hclose
         assert_equal :half_closed_local, s.state
       end
 
@@ -249,7 +249,7 @@ describe HTTP2::Stream do
         sr.on(:active) { openr = true }
 
         sp.receive headers_frame
-        sr.send headers_frame
+        sr.send_frame headers_frame
 
         assert openp
         assert openr
@@ -266,8 +266,8 @@ describe HTTP2::Stream do
         req = headers_frame
         req[:flags] = END_HEADERS
 
-        stream.send req
-        stream.send data_frame
+        stream.send_frame req
+        stream.send_frame data_frame
         assert_equal %i[active half_close], order
       end
 
@@ -299,7 +299,7 @@ describe HTTP2::Stream do
         req = headers_frame
         req[:flags] = END_HEADERS | END_STREAM
 
-        stream.send req
+        stream.send_frame req
         stream.receive headers_frame
         stream.receive data_frame
 
@@ -314,7 +314,7 @@ describe HTTP2::Stream do
       end
 
       it "should reprioritize stream on sent PRIORITY" do
-        stream.send priority_frame
+        stream.send_frame priority_frame
         assert_equal 20, stream.weight
       end
       it "should reprioritize stream on received PRIORITY" do
@@ -329,11 +329,11 @@ describe HTTP2::Stream do
     end
 
     describe "half closed (local)" do
-      before { stream.send headers_frame.merge(flags: END_HEADERS | END_STREAM) }
+      before { stream.send_frame headers_frame.merge(flags: END_HEADERS | END_STREAM) }
 
       it "should raise error on attempt to send invalid frames" do
         stream_frame_types.reject { |frame| %i[priority rst_stream window_update].include?(frame[:type]) }.each do |frame|
-          assert_raises(InternalError) { stream.dup.send frame }
+          assert_raises(InternalError) { stream.dup.send_frame frame }
         end
       end
 
@@ -354,7 +354,7 @@ describe HTTP2::Stream do
       end
 
       it "should transition to closed if RST_STREAM frame is sent" do
-        stream.send rst_stream_frame
+        stream.send_frame rst_stream_frame
         assert_equal :closed, stream.state
       end
 
@@ -378,7 +378,7 @@ describe HTTP2::Stream do
       end
 
       it "should reprioritize stream on sent PRIORITY" do
-        stream.send priority_frame
+        stream.send_frame priority_frame
         assert_equal 20, stream.weight
       end
 
@@ -388,7 +388,7 @@ describe HTTP2::Stream do
       end
 
       it "should increment local_window on sent WINDOW_UPDATE" do
-        stream.send window_update_frame
+        stream.send_frame window_update_frame
         assert_equal DEFAULT_FLOW_WINDOW + window_update_frame[:increment], stream.local_window
       end
 
@@ -401,7 +401,7 @@ describe HTTP2::Stream do
         req = headers_frame
         req[:flags] = END_HEADERS | END_STREAM
 
-        stream.send req
+        stream.send_frame req
         assert_equal %i[active half_close], order
       end
 
@@ -431,7 +431,7 @@ describe HTTP2::Stream do
           s = stream.dup
 
           s.on(:close) { assert_equal :closed, s.state }
-          s.send frame.merge(flags: END_STREAM)
+          s.send_frame frame.merge(flags: END_STREAM)
           assert_equal :closed, s.state
         end
       end
@@ -441,7 +441,7 @@ describe HTTP2::Stream do
         data = { type: :data, flags: 0, stream: stream.id }
         4.times do
           data = data.merge(flags: END_STREAM) if stream.remote_window < 16_384
-          stream.send data.merge(payload: "x" * 16_384)
+          stream.send_frame data.merge(payload: "x" * 16_384)
         end
       end
 
@@ -454,7 +454,7 @@ describe HTTP2::Stream do
         data = { type: :data, flags: 0, stream: stream.id }
         4.times do
           data = data.merge(flags: END_STREAM) if stream.remote_window < 16_384
-          stream.send data.merge(payload: "x" * 16_384)
+          stream.send_frame data.merge(payload: "x" * 16_384)
         end
         client << f.generate(settings_frame)
         client << Framer.new.generate(type: :window_update, stream: stream.id, increment: 16_384, flags: 0)
@@ -472,7 +472,7 @@ describe HTTP2::Stream do
       end
 
       it "should ignore sent WINDOW_UPDATE frames" do
-        stream.send window_update_frame
+        stream.send_frame window_update_frame
         assert_equal :half_closed_remote, stream.state
       end
 
@@ -482,7 +482,7 @@ describe HTTP2::Stream do
       end
 
       it "should reprioritize stream on sent PRIORITY" do
-        stream.send priority_frame
+        stream.send_frame priority_frame
         assert_equal 20, stream.weight
       end
       it "should reprioritize stream on received PRIORITY" do
@@ -516,14 +516,14 @@ describe HTTP2::Stream do
     describe "closed" do
       describe "remote closed stream" do
         before do
-          stream.send headers_frame.merge(flags: END_HEADERS | END_STREAM)     # half closed local
-          stream.receive headers_frame.merge(flags: END_HEADERS | END_STREAM)  # closed by remote
+          stream.send_frame headers_frame.merge(flags: END_HEADERS | END_STREAM) # half closed local
+          stream.receive headers_frame.merge(flags: END_HEADERS | END_STREAM) # closed by remote
         end
 
         it "should raise STREAM_CLOSED on attempt to send frames" do
           (stream_frame_types - [priority_frame, rst_stream_frame]).each do |frame|
             assert_raises(StreamClosed) do
-              stream.dup.send frame
+              stream.dup.send_frame frame
             end
           end
         end
@@ -537,8 +537,8 @@ describe HTTP2::Stream do
         end
 
         it "should allow PRIORITY, RST_STREAM to be sent" do
-          stream.send priority_frame
-          stream.send rst_stream_frame
+          stream.send_frame priority_frame
+          stream.send_frame rst_stream_frame
         end
 
         it "should allow PRIORITY, RST_STREAM to be received" do
@@ -547,7 +547,7 @@ describe HTTP2::Stream do
         end
 
         it "should reprioritize stream on sent PRIORITY" do
-          stream.send priority_frame
+          stream.send_frame priority_frame
           assert_equal 20, stream.weight
         end
         it "should reprioritize stream on received PRIORITY" do
@@ -563,8 +563,8 @@ describe HTTP2::Stream do
 
       describe "local closed via RST_STREAM frame" do
         before do
-          stream.send headers_frame     # open
-          stream.send rst_stream_frame  # closed by local
+          stream.send_frame headers_frame     # open
+          stream.send_frame rst_stream_frame  # closed by local
         end
 
         unless defined?(RBS)
@@ -599,7 +599,7 @@ describe HTTP2::Stream do
         end
 
         it "should not emit WINDOW_UPDATE frames" do
-          stream.stub(:send, ->(frame) { flunk "unexpected #{frame[:type]} frame" }) do
+          stream.stub(:send_frame, ->(frame) { flunk "unexpected #{frame[:type]} frame" }) do
             stream.window_update(10)
           end
         end
@@ -616,8 +616,8 @@ describe HTTP2::Stream do
       # FIXME: Isn't this test same as "half closed (local)"?
       # context "local closed via END_STREAM flag" do
       #   before(:each) do
-      #     stream.send headers_frame  # open
-      #     stream.send data_frame     # contains end_stream flag
+      #     stream.send_frame headers_frame  # open
+      #     stream.send_frame data_frame     # contains end_stream flag
       #   end
 
       #   it "should ignore received frames" do
@@ -637,22 +637,22 @@ describe HTTP2::Stream do
     end
 
     it "should update window size on DATA frames only" do
-      stream.send headers_frame # go to open
+      stream.send_frame headers_frame # go to open
       assert_equal DEFAULT_FLOW_WINDOW, stream.remote_window
 
       (frame_types - [data_frame, ping_frame, pong_frame, goaway_frame, settings_frame]).each do |frame|
         s = stream.dup
-        s.send frame
+        s.send_frame frame
         assert_equal DEFAULT_FLOW_WINDOW, s.remote_window
       end
 
-      stream.send data_frame
+      stream.send_frame data_frame
       assert_equal DEFAULT_FLOW_WINDOW - data_frame[:payload].bytesize, stream.remote_window
     end
 
     it "should update window size on receipt of WINDOW_UPDATE" do
-      stream.send headers_frame
-      stream.send data_frame
+      stream.send_frame headers_frame
+      stream.send_frame data_frame
       stream.receive window_update_frame
 
       assert_equal DEFAULT_FLOW_WINDOW - data_frame[:payload].bytesize + window_update_frame[:increment], stream.remote_window
@@ -668,11 +668,11 @@ describe HTTP2::Stream do
       client << framer.generate(settings)
 
       s1 = client.new_stream
-      s1.send headers_frame
-      s1.send data.merge(payload: "x" * 900, flags: 0)
+      s1.send_frame headers_frame
+      s1.send_frame data.merge(payload: "x" * 900, flags: 0)
       assert_equal 100, s1.remote_window
 
-      s1.send data.merge(payload: "x" * 200)
+      s1.send_frame data.merge(payload: "x" * 200)
       assert_equal 0, s1.remote_window
       assert_equal 100, s1.buffered_amount
 
@@ -683,7 +683,7 @@ describe HTTP2::Stream do
 
     it "should not update window when data received is less than half of maximum local window size" do
       data = data_frame
-      stream.stub(:send, ->(frame) { flunk "unexpected #{frame[:type]} frame" }) do
+      stream.stub(:send_frame, ->(frame) { flunk "unexpected #{frame[:type]} frame" }) do
         stream.receive headers_frame
         stream.receive data
       end
@@ -694,7 +694,7 @@ describe HTTP2::Stream do
       data2 = data_frame.merge(payload: "a" * 16_384)
       datalen = 16_384 * 2
       frames = []
-      stream.stub(:send, ->(frame) { frames << frame }) do
+      stream.stub(:send_frame, ->(frame) { frames << frame }) do
         stream.receive headers_frame
         stream.receive data1
         stream.receive data2
@@ -715,14 +715,14 @@ describe HTTP2::Stream do
       client << framer.generate(settings)
 
       s1 = client.new_stream
-      s1.send headers_frame
-      s1.send data.merge(payload: "x" * 1000, flags: 0)
+      s1.send_frame headers_frame
+      s1.send_frame data.merge(payload: "x" * 1000, flags: 0)
 
       # check if window is exhausted
       assert_same 0, s1.remote_window
       assert_empty s1.send_buffer
 
-      s1.send data.merge(payload: "", flags: END_STREAM)
+      s1.send_frame data.merge(payload: "", flags: END_STREAM)
 
       assert_same 0, s1.remote_window
       assert_empty s1.send_buffer
@@ -739,14 +739,14 @@ describe HTTP2::Stream do
 
       sent = []
       s1 = client.new_stream
-      s1.send headers_frame
+      s1.send_frame headers_frame
       client.on(:frame_sent) { |frame| sent << [frame[:payload].bytesize, frame[:flags]] if frame[:type] == :data }
 
-      s1.send data.merge(payload: "x" * 1100, flags: 0)
+      s1.send_frame data.merge(payload: "x" * 1100, flags: 0)
       assert_equal 0, s1.remote_window
       assert_equal 100, s1.buffered_amount
 
-      s1.send data.merge(payload: "y" * 50)
+      s1.send_frame data.merge(payload: "y" * 50)
       assert_equal 150, s1.buffered_amount
 
       client << framer.generate(window_update_frame.merge(stream: s1.id, increment: 1000))
@@ -763,8 +763,8 @@ describe HTTP2::Stream do
       client << Framer.new.generate(settings)
 
       s1 = client.new_stream
-      s1.send headers_frame
-      s1.send data_frame
+      s1.send_frame headers_frame
+      s1.send_frame data_frame
       assert_equal data_frame[:payload].bytesize, s1.buffered_amount
 
       s1.send_buffer.clear
@@ -781,7 +781,7 @@ describe HTTP2::Stream do
     end
 
     it "should raise error on receipt of WINDOW_UPDATE with zero increment" do
-      stream.send headers_frame
+      stream.send_frame headers_frame
 
       err = assert_raises(ProtocolError) do
         stream.receive window_update_frame.merge(increment: 0)
@@ -790,7 +790,7 @@ describe HTTP2::Stream do
     end
 
     it "should raise error when WINDOW_UPDATE makes the window too large" do
-      stream.send headers_frame
+      stream.send_frame headers_frame
 
       err = assert_raises(FlowControlError) do
         stream.receive window_update_frame.merge(increment: FlowBuffer::MAX_WINDOW_SIZE)
@@ -801,7 +801,7 @@ describe HTTP2::Stream do
 
   describe "content-length" do
     before do
-      stream.send headers_frame
+      stream.send_frame headers_frame
       stream.receive headers_frame.merge(payload: RESPONSE_HEADERS + [%w[content-length 4]], status: 200, content_length: 4)
     end
 
@@ -821,10 +821,22 @@ describe HTTP2::Stream do
 
   describe "client receiving a response to HEAD" do
     it "should accept a response announcing content-length without DATA" do
-      stream.send headers_frame.merge(flags: END_HEADERS | END_STREAM)
+      stream.send_frame headers_frame.merge(flags: END_HEADERS | END_STREAM)
 
       stream.receive headers_frame.merge(flags: END_HEADERS | END_STREAM, payload: RESPONSE_HEADERS + [%w[content-length 4]],
                                          status: 200, content_length: 4)
+    end
+  end
+
+  describe "#send (deprecated)" do
+    it "should emit a deprecation warning and send the frame" do
+      frames = []
+      stream.on(:frame) { |frame| frames << frame }
+
+      _, err = capture_io { stream.send headers_frame }
+
+      assert_match(/Stream#send is deprecated/, err)
+      assert_equal([:headers], frames.map { |frame| frame[:type] })
     end
   end
 
@@ -834,7 +846,7 @@ describe HTTP2::Stream do
     end
 
     before do
-      stream.send headers_frame
+      stream.send_frame headers_frame
     end
 
     it "should accept trailers after DATA" do
@@ -917,7 +929,7 @@ describe HTTP2::Stream do
   describe "client API" do
     it ".reprioritize should emit PRIORITY frame" do
       frames = []
-      stream.stub(:send, ->(frame) { frames << frame }) do
+      stream.stub(:send_frame, ->(frame) { frames << frame }) do
         stream.reprioritize weight: 30
       end
       assert_equal 1, frames.size
@@ -943,7 +955,7 @@ describe HTTP2::Stream do
       }
 
       frames = []
-      stream.stub(:send, ->(frame) { frames << frame }) do
+      stream.stub(:send_frame, ->(frame) { frames << frame }) do
         stream.headers(payload, end_stream: false, end_headers: true)
       end
       assert_equal 1, frames.size
@@ -955,7 +967,7 @@ describe HTTP2::Stream do
 
     it ".headers should not set END_HEADERS when more headers will be sent" do
       frames = []
-      stream.stub(:send, ->(frame) { frames << frame }) do
+      stream.stub(:send_frame, ->(frame) { frames << frame }) do
         stream.headers(REQUEST_HEADERS, end_stream: true, end_headers: false)
       end
       assert_equal 1, frames.size
@@ -966,7 +978,7 @@ describe HTTP2::Stream do
 
     it ".data should emit DATA frames" do
       frames = []
-      stream.stub(:send, ->(frame) { frames << frame }) do
+      stream.stub(:send_frame, ->(frame) { frames << frame }) do
         stream.data("text", end_stream: false)
       end
       assert_equal 1, frames.size
@@ -976,7 +988,7 @@ describe HTTP2::Stream do
       assert_same 0, frame[:flags]
 
       frames = []
-      stream.stub(:send, ->(frame) { frames << frame }) do
+      stream.stub(:send_frame, ->(frame) { frames << frame }) do
         stream.data("text")
       end
       assert_equal 1, frames.size
@@ -993,7 +1005,7 @@ describe HTTP2::Stream do
         { type: :data, flags: END_STREAM, length: 1 }
       ]
       frames = []
-      stream.stub(:send, ->(frame) { frames << frame }) do
+      stream.stub(:send_frame, ->(frame) { frames << frame }) do
         stream.data("#{data}x")
       end
 
@@ -1016,7 +1028,7 @@ describe HTTP2::Stream do
         { type: :data, flags: END_STREAM, length: 1 }
       ]
       frames = []
-      stream.stub(:send, ->(frame) { frames << frame }) do
+      stream.stub(:send_frame, ->(frame) { frames << frame }) do
         stream.data("#{data}x")
       end
 
@@ -1030,7 +1042,7 @@ describe HTTP2::Stream do
 
     it ".cancel should reset stream with cancel error code" do
       frames = []
-      stream.stub(:send, ->(frame) { frames << frame }) do
+      stream.stub(:send_frame, ->(frame) { frames << frame }) do
         stream.cancel
       end
       assert_equal 1, frames.size
@@ -1041,7 +1053,7 @@ describe HTTP2::Stream do
 
     it ".refuse should reset stream with refused stream error code" do
       frames = []
-      stream.stub(:send, ->(frame) { frames << frame }) do
+      stream.stub(:send_frame, ->(frame) { frames << frame }) do
         stream.refuse
       end
       assert_equal 1, frames.size
@@ -1052,7 +1064,7 @@ describe HTTP2::Stream do
 
     it ".window_update should emit WINDOW_UPDATE frames" do
       frames = []
-      stream.stub(:send, ->(frame) { frames << frame }) do
+      stream.stub(:send_frame, ->(frame) { frames << frame }) do
         stream.window_update(20)
       end
       assert_equal 1, frames.size
@@ -1164,7 +1176,7 @@ describe HTTP2::Stream do
             push.on(:close) { order << :close }
 
             push.headers(RESPONSE_HEADERS)
-            push.send data_frame.merge(stream: stream.id)
+            push.send_frame data_frame.merge(stream: stream.id)
           end
 
           assert_equal %i[reserved active half_close close], order

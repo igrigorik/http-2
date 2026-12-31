@@ -61,7 +61,7 @@ describe HTTP2::Server do
     end
 
     client.new_stream
-    client.send headers_frame
+    client.send_frame headers_frame
   end
 
   describe "should allow upgrade" do
@@ -92,7 +92,7 @@ describe HTTP2::Server do
     srv.on(:frame) { |bytes| client << bytes }
 
     client.new_stream
-    client.send headers_frame
+    client.send_frame headers_frame
     assert_equal %w[https://www.youtube.com], origins
   end
 
@@ -144,8 +144,8 @@ describe HTTP2::Server do
       srv << CONNECTION_PREFACE_MAGIC
 
       stream = srv.new_stream
-      stream.send headers_frame
-      stream.send data_frame
+      stream.send_frame headers_frame
+      stream.send_frame data_frame
       stream.close
 
       # WINDOW_UPDATE or RST_STREAM frames can be received in this state
@@ -432,7 +432,7 @@ describe HTTP2::Server do
       srv << f.generate(headers_frame)
 
       frames = []
-      srv.stub(:send, ->(frame) { frames << frame }) do
+      srv.stub(:send_frame, ->(frame) { frames << frame }) do
         srv.goaway(:internal_error, "payload")
       end
 

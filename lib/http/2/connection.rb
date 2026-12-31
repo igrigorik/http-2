@@ -133,7 +133,7 @@ module HTTP2
     # @param payload [String] optional payload must be 8 bytes long
     # @param blk [Proc] callback to execute when PONG is received
     def ping(payload, &blk)
-      send(type: :ping, stream: 0, payload: payload)
+      send_frame(type: :ping, stream: 0, payload: payload)
       once(:ack, &blk) if blk
     end
 
@@ -148,8 +148,8 @@ module HTTP2
     # @param error [Symbol]
     # @param payload [String]
     def goaway(error = :no_error, payload = nil)
-      send(type: :goaway, stream: 0, last_stream: @last_stream_id,
-           error: error, payload: payload)
+      send_frame(type: :goaway, stream: 0, last_stream: @last_stream_id,
+                 error: error, payload: payload)
       close!
     end
 
@@ -158,7 +158,7 @@ module HTTP2
     # @param increment [Integer]
     def window_update(increment)
       @local_window += increment
-      send(type: :window_update, stream: 0, increment: increment)
+      send_frame(type: :window_update, stream: 0, increment: increment)
     end
 
     # Sends a connection SETTINGS frame to the peer.
@@ -168,7 +168,7 @@ module HTTP2
     def settings(payload)
       validate_settings(@local_role, payload)
       @pending_settings << payload
-      send(type: :settings, stream: 0, payload: payload)
+      send_frame(type: :settings, stream: 0, payload: payload)
     end
 
     # Decodes incoming bytes into HTTP 2.0 frames and routes them to
@@ -359,7 +359,7 @@ module HTTP2
               # close any of those streams.
               # We can either (a) 'resurrect' the parent, or (b) RST_STREAM
               # ... sticking with (b), might need to revisit later.
-              send(type: :rst_stream, stream: pid, error: :refused_stream)
+              send_frame(type: :rst_stream, stream: pid, error: :refused_stream)
               return
             end
 
@@ -371,7 +371,7 @@ module HTTP2
             verify_stream_order(pid)
 
             if @promised_stream_count >= @local_settings.settings_max_concurrent_streams
-              send(type: :rst_stream, stream: pid, error: :refused_stream)
+              send_frame(type: :rst_stream, stream: pid, error: :refused_stream)
               next
             end
 
@@ -454,7 +454,7 @@ module HTTP2
     #
     # @note all frames are currently delivered in FIFO order.
     # @param frame [Hash]
-    def send(frame)
+    def send_frame(frame)
       emit(:frame_sent, frame)
 
       frame_type = frame[:type] #: Symbol
@@ -570,7 +570,7 @@ module HTTP2
       if frame[:flags].anybits?(ACK)
         emit(:ack, frame[:payload])
       else
-        send(type: :ping, stream: 0, flags: ACK, payload: frame[:payload])
+        send_frame(type: :ping, stream: 0, flags: ACK, payload: frame[:payload])
       end
     end
 
@@ -724,7 +724,7 @@ module HTTP2
       when :remote
         unless @state == :closed || @h2c_upgrade == :start
           # Send ack to peer
-          send(type: :settings, stream: 0, payload: EMPTY, flags: ACK)
+          send_frame(type: :settings, stream: 0, payload: EMPTY, flags: ACK)
           # when initial window size changes, we try to flush any buffered
           # data.
           @streams.each_value(&:flush)
@@ -858,7 +858,7 @@ module HTTP2
         @streams_locally_reset[id] = true if stream.closed == :local_rst
       end
 
-      stream.on(:frame, &method(:send))
+      stream.on(:frame, &method(:send_frame))
       @streams[id] = stream
     end
 

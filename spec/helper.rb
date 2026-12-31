@@ -42,7 +42,7 @@ REQUEST_HEADERS = [%w[:scheme https],
 RESPONSE_HEADERS = [%w[:status 200]].freeze
 
 HTTP2::Connection.__send__ :public, :send_buffer
-HTTP2::Stream.__send__ :public, :send_buffer
+HTTP2::Stream.__send__ :public, :send_buffer, :send_frame
 
 module FrameHelpers
   def data_frame

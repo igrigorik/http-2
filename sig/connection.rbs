@@ -74,7 +74,7 @@ module HTTP2
 
     private
 
-    def send: (connection_frame_props | stream_frame_props frame) -> void
+    def send_frame: (connection_frame_props | stream_frame_props frame) -> void
 
     def encode: (frame frame) -> void
 

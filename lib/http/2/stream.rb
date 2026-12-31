@@ -203,28 +203,11 @@ module HTTP2
       stream_error(:protocol_error, msg: "received more data than what was defined in content-length")
     end
 
-    # Processes outgoing HTTP 2.0 frames. Data frames may be automatically
-    # split and buffered based on maximum frame size and current stream flow
-    # control window size.
-    #
+    # @deprecated use the dedicated methods instead (#headers, #data, #priority, #cancel, ...).
     # @param frame [Hash]
     def send(frame)
-      case frame[:type]
-      when :data
-        # @type var frame: data_frame
-        # stream state management is maintained in send_data
-        return send_data(frame)
-      when :window_update
-        # @type var frame: window_update_frame
-        @local_window += frame[:increment]
-      when :priority
-        # @type var frame: priority_frame
-        process_priority(frame)
-      end
-
-      manage_state(frame) do
-        emit(:frame, frame)
-      end
+      warn "HTTP2::Stream#send is deprecated, use the dedicated methods instead (#headers, #data, ...)", uplevel: 1
+      send_frame(frame)
     end
 
     # Sends a HEADERS frame containing HTTP response headers.
@@ -235,9 +218,9 @@ module HTTP2
     # @param end_stream [Boolean] indicates that no payload will be sent
     def headers(headers, end_headers: true, end_stream: false)
       flags = end_headers ? END_HEADERS : 0
-      flags |= END_STREAM  if end_stream || @_method == "HEAD"
+      flags |= END_STREAM if end_stream || @_method == "HEAD"
 
-      send(type: :headers, flags: flags, payload: headers)
+      send_frame(type: :headers, flags: flags, payload: headers)
     end
 
     def promise(headers, end_headers: true, &block)
@@ -247,6 +230,21 @@ module HTTP2
       emit(:promise, self, headers, flags, &block)
     end
 
+    # Sends a PUSH_PROMISE frame on the parent stream, announcing this (reserved) stream.
+    #
+    # @param parent [Stream] the stream the promise is associated to
+    # @param headers [Enumerable[String, String]] the promised request headers
+    # @param flags [Integer]
+    def push_promise(parent, headers, flags)
+      send_frame(
+        type: :push_promise,
+        flags: flags,
+        stream: parent.id,
+        promise_stream: @id,
+        payload: headers
+      )
+    end
+
     # Sends a PRIORITY frame with new stream priority value (can only be
     # performed by the client).
     #
@@ -254,7 +252,7 @@ module HTTP2
     # @param dependency [Integer] new stream dependency stream
     def reprioritize(weight: 16, dependency: 0, exclusive: false)
       stream_error if @id.even?
-      send(type: :priority, weight: weight, dependency: dependency, exclusive: exclusive)
+      send_frame(type: :priority, weight: weight, dependency: dependency, exclusive: exclusive)
     end
 
     # Sends DATA frame containing response payload.
@@ -268,13 +266,13 @@ module HTTP2
 
       if payload.bytesize > max_size
         payload = chunk_data(payload, max_size) do |chunk|
-          send(type: :data, flags: 0, payload: chunk)
+          send_frame(type: :data, flags: 0, payload: chunk)
         end
       end
 
       flags = 0
       flags |= END_STREAM if end_stream
-      send(type: :data, flags: flags, payload: payload)
+      send_frame(type: :data, flags: flags, payload: payload)
     end
 
     # Chunk data into max_size, yield each chunk, then return final chunk
@@ -294,18 +292,18 @@ module HTTP2
     #
     # @param error [:Symbol] optional reason why stream was closed
     def close(error = :stream_closed)
-      send(type: :rst_stream, error: error)
+      send_frame(type: :rst_stream, error: error)
     end
 
     # Sends a RST_STREAM indicating that the stream is no longer needed.
     def cancel
-      send(type: :rst_stream, error: :cancel)
+      send_frame(type: :rst_stream, error: :cancel)
     end
 
     # Sends a RST_STREAM indicating that the stream has been refused prior
     # to performing any application processing.
     def refuse
-      send(type: :rst_stream, error: :refused_stream)
+      send_frame(type: :rst_stream, error: :refused_stream)
     end
 
     # Sends a WINDOW_UPDATE frame to the peer.
@@ -315,10 +313,34 @@ module HTTP2
       # emit stream-level WINDOW_UPDATE unless stream is closed
       return if @state == :closed || @state == :remote_closed
 
-      send(type: :window_update, increment: increment)
+      send_frame(type: :window_update, increment: increment)
     end
 
     private
+
+    # Processes outgoing HTTP 2.0 frames. Data frames may be automatically
+    # split and buffered based on maximum frame size and current stream flow
+    # control window size.
+    #
+    # @param frame [Hash]
+    def send_frame(frame)
+      case frame[:type]
+      when :data
+        # @type var frame: data_frame
+        # stream state management is maintained in send_data
+        return send_data(frame)
+      when :window_update
+        # @type var frame: window_update_frame
+        @local_window += frame[:increment]
+      when :priority
+        # @type var frame: priority_frame
+        process_priority(frame)
+      end
+
+      manage_state(frame) do
+        emit(:frame, frame)
+      end
+    end
 
     # HTTP 2.0 Stream States
     # - http://tools.ietf.org/html/draft-ietf-httpbis-http2-16#section-5.1

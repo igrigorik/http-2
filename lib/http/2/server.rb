@@ -128,7 +128,7 @@ module HTTP2
       super
       return unless frame[:flags].anybits?(ACK) && !@origins_sent
 
-      send(type: :origin, stream: 0, payload: @origin_set)
+      send_frame(type: :origin, stream: 0, payload: @origin_set)
     end
 
     def verify_pseudo_headers(frame)
@@ -143,13 +143,7 @@ module HTTP2
     # @param callback [Proc]
     def promise(parent, headers, flags)
       promise = new_stream(parent: parent)
-      promise.send(
-        type: :push_promise,
-        flags: flags,
-        stream: parent.id,
-        promise_stream: promise.id,
-        payload: headers
-      )
+      promise.push_promise(parent, headers, flags)
 
       yield(promise)
     end
