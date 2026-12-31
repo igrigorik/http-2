@@ -39,9 +39,9 @@ end
 
 group :types do
   platform :mri do
-    if RUBY_VERSION >= "3.0.0"
+    if RUBY_VERSION >= "3.3.0"
       gem "rbs"
-      gem "steep"
+      gem "steep", github: "soutaro/steep", branch: "master"
       gem "typeprof"
     end
   end

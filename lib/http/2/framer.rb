@@ -164,7 +164,7 @@ module HTTP2
     # @param buf [Buffer]
     # @return [Hash] the corresponding frame
     def read_common_header(buf)
-      len_hi, len_lo, type, flags, stream = buf.byteslice(0, 9).unpack(HEADERPACK)
+      len_hi, len_lo, type, flags, stream = buf.unpack(HEADERPACK) #: [Integer, Integer, Integer, Integer, Integer]
 
       type = FRAME_TYPES_BY_NAME[type]
       length = (len_hi << FRAME_LENGTH_HISHIFT) | len_lo
@@ -372,9 +372,9 @@ module HTTP2
     def parse(buf)
       return if buf.size < 9
 
-      frame = read_common_header(buf)
+      frame = read_common_header(buf) #: Hash[Symbol, untyped]
 
-      type = frame[:type] #: Symbol
+      type = frame[:type] #: frame_type?
       length = frame[:length] #: Integer
       flags = frame[:flags] #: Integer
 
@@ -388,7 +388,9 @@ module HTTP2
       # Implementations MUST discard frames
       # that have unknown or unsupported types.
       # - http://tools.ietf.org/html/draft-ietf-httpbis-http2-16#section-5.5
-      return frame unless type
+      unless type
+        return frame #: { length: Integer }
+      end
 
       # Process padding
       padlen = 0
@@ -488,7 +490,7 @@ module HTTP2
         # else # Unknown frame type is explicitly allowed
       end
 
-      frame
+      frame #: frame
     end
 
     private
