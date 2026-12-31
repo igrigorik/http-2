@@ -21,7 +21,7 @@ CONNECTION_EXAMPLES = proc do
 
       # We should expect two frames here (append .twice) - one for the connection setup, and one for the settings ack.
       frames = []
-      conn.stub(:send, ->(frame) { frames << frame }) do
+      conn.stub(:send_frame, ->(frame) { frames << frame }) do
         conn << f.generate(settings)
       end
 
@@ -60,8 +60,8 @@ CONNECTION_EXAMPLES = proc do
 
       stream = conn.new_stream
 
-      stream.send headers_frame
-      stream.send data
+      stream.send_frame headers_frame
+      stream.send_frame data
       assert_equal DEFAULT_FLOW_WINDOW - 2048, stream.remote_window
       assert_equal DEFAULT_FLOW_WINDOW - 2048, conn.remote_window
 
@@ -89,12 +89,12 @@ CONNECTION_EXAMPLES = proc do
       s1 = conn.new_stream
       s2 = conn.new_stream
 
-      s1.send headers_frame
-      s1.send data.merge(payload: "x" * 65_000)
+      s1.send_frame headers_frame
+      s1.send_frame data.merge(payload: "x" * 65_000)
       assert_equal 535, conn.remote_window
 
-      s2.send headers_frame
-      s2.send data.merge(payload: "x" * 635)
+      s2.send_frame headers_frame
+      s2.send_frame data.merge(payload: "x" * 635)
       assert_equal 0, conn.remote_window
       assert_equal 100, conn.buffered_amount
 
@@ -112,10 +112,10 @@ CONNECTION_EXAMPLES = proc do
       s1 = conn.new_stream
       s2 = conn.new_stream
 
-      s1.send headers_frame
-      s2.send headers_frame
+      s1.send_frame headers_frame
+      s2.send_frame headers_frame
       frames = []
-      conn.stub(:send, ->(frame) { frames << frame }) do
+      conn.stub(:send_frame, ->(frame) { frames << frame }) do
         conn.receive f.generate(data.merge(payload: "x" * 200, stream: s1.id))
         conn.receive f.generate(data.merge(payload: "x" * 200, stream: s2.id))
       end
@@ -134,7 +134,7 @@ CONNECTION_EXAMPLES = proc do
     it "should respond to PING frames" do
       conn << f.generate(settings_frame)
       frames = []
-      conn.stub(:send, ->(frame) { frames << frame }) do
+      conn.stub(:send_frame, ->(frame) { frames << frame }) do
         conn << f.generate(ping_frame)
       end
       assert_equal 1, frames.size
@@ -185,7 +185,7 @@ CONNECTION_EXAMPLES = proc do
 
     it "should drain in-flight streams after receiving a graceful GOAWAY" do
       stream = connected_conn.new_stream
-      stream.send headers_frame
+      stream.send_frame headers_frame
 
       connected_conn << f.generate(goaway_frame)
       assert_predicate connected_conn, :closing?
@@ -251,8 +251,8 @@ CONNECTION_EXAMPLES = proc do
       connected_conn.on(:frame_sent) { |frame| sent << frame[:type] }
 
       stream = connected_conn.new_stream
-      stream.send headers_frame
-      stream.send rst_stream_frame.merge(error: :protocol_error)
+      stream.send_frame headers_frame
+      stream.send_frame rst_stream_frame.merge(error: :protocol_error)
 
       assert_includes sent, :rst_stream
       assert_includes sent, :goaway
@@ -285,7 +285,7 @@ CONNECTION_EXAMPLES = proc do
         buffer << bytes
       end
       stream1 = conn.new_stream
-      stream1.send headers_frame
+      stream1.send_frame headers_frame
 
       # splits big data
       size = buffer.size
@@ -295,7 +295,7 @@ CONNECTION_EXAMPLES = proc do
       conn << f.generate(settings_frame.merge(payload: [[:settings_max_frame_size, 65_536]]))
 
       stream2 = conn.new_stream
-      stream2.send headers_frame
+      stream2.send_frame headers_frame
       size = buffer.size
       stream2.data("a" * 16_385, end_stream: false)
       assert_equal size + 1, buffer.size
@@ -325,22 +325,22 @@ CONNECTION_EXAMPLES = proc do
       assert_equal 0, conn.active_stream_count
 
       s2 = conn.new_stream
-      s2.send push_promise_frame
+      s2.send_frame push_promise_frame
       assert_equal 0, conn.active_stream_count
 
       s3 = conn.new_stream
-      s3.send push_promise_frame
+      s3.send_frame push_promise_frame
       assert_equal 0, conn.active_stream_count
 
       # transition to half closed
       s1.receive headers_frame
-      s2.send headers_frame
-      s3.send rst_stream_frame
+      s2.send_frame headers_frame
+      s3.send_frame rst_stream_frame
       assert_equal 2, conn.active_stream_count
 
       # transition to closed
       s1.receive data_frame
-      s2.send data_frame
+      s2.send_frame data_frame
       assert_equal 0, conn.active_stream_count
 
       assert_predicate s1, :closed?
@@ -353,7 +353,7 @@ CONNECTION_EXAMPLES = proc do
 
       10.times do
         s = conn.new_stream
-        s.send headers_frame
+        s.send_frame headers_frame
       end
 
       assert_raises(StreamLimitExceeded) { conn.new_stream }
@@ -368,7 +368,7 @@ CONNECTION_EXAMPLES = proc do
 
       (limit + 50).times do
         s = conn.new_stream
-        s.send headers_frame
+        s.send_frame headers_frame
       end
 
       assert_equal limit + 50, conn.active_stream_count
@@ -411,7 +411,7 @@ CONNECTION_EXAMPLES = proc do
 
     it "should ignore RST_STREAM and WINDOW_UPDATE frames for recently closed streams" do
       stream = connected_conn.new_stream
-      stream.send headers_frame.merge(flags: END_HEADERS | END_STREAM)
+      stream.send_frame headers_frame.merge(flags: END_HEADERS | END_STREAM)
       stream.receive headers_frame.merge(flags: END_HEADERS | END_STREAM)
       assert_predicate stream, :closed?
 
@@ -477,7 +477,7 @@ CONNECTION_EXAMPLES = proc do
       bytes = f.generate(ping_frame)
       bytes.setbyte(3, 42) # unknown frame type
 
-      conn.stub(:send, ->(frame) { flunk "unexpected #{frame[:type]} frame" }) do
+      conn.stub(:send_frame, ->(frame) { flunk "unexpected #{frame[:type]} frame" }) do
         conn << bytes
       end
       refute_predicate conn, :closed?
@@ -626,7 +626,7 @@ CONNECTION_EXAMPLES = proc do
   describe "API" do
     it ".settings should emit SETTINGS frames" do
       frames = []
-      conn.stub(:send, ->(frame) { frames << frame }) do
+      conn.stub(:send_frame, ->(frame) { frames << frame }) do
         conn.settings(settings_max_concurrent_streams: 10,
                       settings_initial_window_size: 0x7fffffff)
       end
@@ -642,7 +642,7 @@ CONNECTION_EXAMPLES = proc do
 
     it ".ping should generate PING frames" do
       frames = []
-      conn.stub(:send, ->(frame) { frames << frame }) do
+      conn.stub(:send_frame, ->(frame) { frames << frame }) do
         conn.ping("somedata")
       end
       assert_equal 1, frames.size
@@ -653,7 +653,7 @@ CONNECTION_EXAMPLES = proc do
 
     it ".window_update should emit WINDOW_UPDATE frames" do
       frames = []
-      conn.stub(:send, ->(frame) { frames << frame }) do
+      conn.stub(:send_frame, ->(frame) { frames << frame }) do
         conn.window_update(20)
       end
       assert_equal 1, frames.size

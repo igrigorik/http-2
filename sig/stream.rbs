@@ -40,11 +40,11 @@ module HTTP2
 
     def calculate_content_length: (Integer?) -> void
 
-    def send: (stream_frame_props frame) -> void
-
     def headers: (Enumerable[header_pair] headers, ?end_headers: bool, ?end_stream: bool) -> void
 
     def promise: (Enumerable[header_pair] headers, ?end_headers: bool) { (Stream) -> void } -> void
+
+    def push_promise: (Stream parent, Enumerable[header_pair] headers, Integer flags) -> void
 
     def reprioritize: (?weight: Integer, ?dependency: Integer, ?exclusive: bool) -> void
 
@@ -61,7 +61,11 @@ module HTTP2
 
     def window_update: (Integer increment) -> void
 
+    def send: (stream_frame_props frame) -> void
+
     private
+
+    def send_frame: (stream_frame_props frame) -> void
 
     def initialize: (
       connection: Connection,

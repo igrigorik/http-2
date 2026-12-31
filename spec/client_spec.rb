@@ -86,7 +86,7 @@ describe HTTP2::Client do
       assert_equal 4096, client.local_settings[:settings_header_table_size]
 
       stream = client.new_stream
-      stream.send headers_frame
+      stream.send_frame headers_frame
       assert_equal DEFAULT_FLOW_WINDOW, client.local_settings[:settings_initial_window_size]
       assert_equal DEFAULT_FLOW_WINDOW, client.local_window
       assert_equal DEFAULT_FLOW_WINDOW, stream.local_window
@@ -233,7 +233,7 @@ describe HTTP2::Client do
     it "should raise error on PUSH_PROMISE against non-idle stream" do
       assert_raises(ProtocolError) do
         s = client.new_stream
-        s.send headers_frame
+        s.send_frame headers_frame
 
         client << set_stream_id(f.generate(push_promise_frame), s.id)
         client << set_stream_id(f.generate(push_promise_frame), s.id)
@@ -242,7 +242,7 @@ describe HTTP2::Client do
 
     it "should emit stream object for received PUSH_PROMISE" do
       s = client.new_stream
-      s.send headers_frame
+      s.send_frame headers_frame
 
       promise = nil
       client.on(:promise) { |stream| promise = stream }
@@ -255,7 +255,7 @@ describe HTTP2::Client do
     it "should emit promise headers for received PUSH_PROMISE" do
       header = nil
       s = client.new_stream
-      s.send headers_frame
+      s.send_frame headers_frame
 
       client.on(:promise) do |stream|
         stream.on(:promise_headers) do |h|
@@ -270,11 +270,11 @@ describe HTTP2::Client do
 
     it "should auto RST_STREAM promises against locally-RST stream" do
       s = client.new_stream
-      s.send headers_frame
+      s.send_frame headers_frame
       s.close
 
       frames = []
-      client.stub(:send, ->(frame) { frames << frame }) do
+      client.stub(:send_frame, ->(frame) { frames << frame }) do
         client << set_stream_id(f.generate(push_promise_frame), s.id)
       end
 
@@ -286,7 +286,7 @@ describe HTTP2::Client do
       client = Client.new(settings_enable_push: 0)
       client << f.generate(settings_frame)
       s = client.new_stream
-      s.send headers_frame
+      s.send_frame headers_frame
 
       err = assert_raises(ProtocolError) do
         client << set_stream_id(f.generate(push_promise_frame), s.id)
@@ -296,7 +296,7 @@ describe HTTP2::Client do
 
     it "should raise error on PUSH_PROMISE against half-closed (remote) stream" do
       s = client.new_stream
-      s.send headers_frame
+      s.send_frame headers_frame
       client << f.generate(headers_frame.merge(stream: s.id, flags: END_HEADERS | END_STREAM,
                                                payload: Compressor.new.encode(RESPONSE_HEADERS)))
       assert_equal :half_closed_remote, s.state
@@ -310,7 +310,7 @@ describe HTTP2::Client do
       client = Client.new(settings_max_concurrent_streams: 2)
       client << f.generate(settings_frame)
       s = client.new_stream
-      s.send headers_frame
+      s.send_frame headers_frame
 
       promises = []
       client.on(:promise) { |stream| promises << stream }
@@ -318,7 +318,7 @@ describe HTTP2::Client do
       client << set_stream_id(f.generate(push_promise_frame.merge(promise_stream: 4)), s.id)
 
       frames = []
-      client.stub(:send, ->(frame) { frames << frame }) do
+      client.stub(:send_frame, ->(frame) { frames << frame }) do
         client << set_stream_id(f.generate(push_promise_frame.merge(promise_stream: 6)), s.id)
       end
       assert_equal 1, frames.size
@@ -333,7 +333,7 @@ describe HTTP2::Client do
   describe "frames received after a local RST_STREAM" do
     it "should ignore in-flight DATA frames without closing the connection" do
       stream = client.new_stream
-      stream.send headers_frame
+      stream.send_frame headers_frame
       stream.close(:cancel)
       assert_equal :local_rst, stream.closed
 
@@ -351,12 +351,12 @@ describe HTTP2::Client do
 
       # other streams are unaffected
       other = client.new_stream
-      other.send headers_frame
+      other.send_frame headers_frame
     end
 
     it "should ignore in-flight HEADERS (i.e. trailers) without closing the connection" do
       stream = client.new_stream
-      stream.send headers_frame
+      stream.send_frame headers_frame
       client << f.generate(headers_frame.merge(stream: stream.id, payload: Compressor.new.encode([[":status", "200"]])))
       stream.close(:cancel)
 
@@ -372,7 +372,7 @@ describe HTTP2::Client do
 
     it "should count ignored DATA towards the connection flow-control window" do
       stream = client.new_stream
-      stream.send headers_frame
+      stream.send_frame headers_frame
       stream.close(:cancel)
 
       payload = "x" * 1024
@@ -384,7 +384,7 @@ describe HTTP2::Client do
 
     it "should ignore in-flight DATA exceeding the stream content-length" do
       stream = client.new_stream
-      stream.send headers_frame
+      stream.send_frame headers_frame
       response_headers = Compressor.new.encode([[":status", "200"], %w[content-length 4]])
       client << f.generate(headers_frame.merge(stream: stream.id, payload: response_headers))
       client << f.generate(data_frame.merge(stream: stream.id, flags: 0, payload: "ab"))
@@ -397,18 +397,18 @@ describe HTTP2::Client do
     it "should stop tracking the reset stream once it is no longer recently closed" do
       Timecop.freeze do
         reset = client.new_stream
-        reset.send headers_frame
+        reset.send_frame headers_frame
         reset.close(:cancel)
 
         Timecop.freeze(10) # 10s from now
         recent_reset = client.new_stream
-        recent_reset.send headers_frame
+        recent_reset.send_frame headers_frame
         recent_reset.close(:cancel)
 
         # recently closed streams are purged when another stream closes, after 15 seconds
         Timecop.freeze(6) # 6s later, 16s in total
         other = client.new_stream
-        other.send headers_frame
+        other.send_frame headers_frame
         other.close(:cancel)
 
         # streams closed less than 15 seconds ago are still tracked
@@ -446,7 +446,7 @@ describe HTTP2::Client do
     describe "received in a stream" do
       it "should emit :altsvc" do
         s = client.new_stream
-        s.send headers_frame
+        s.send_frame headers_frame
 
         frame = nil
         s.on(:altsvc) { |f| frame = f }
@@ -457,7 +457,7 @@ describe HTTP2::Client do
       end
       it "should not emit :alt_svc when the frame when contains a origin" do
         s = client.new_stream
-        s.send headers_frame
+        s.send_frame headers_frame
 
         frame = nil
         s.on(:altsvc) { |f| frame = f }
@@ -510,7 +510,7 @@ describe HTTP2::Client do
       unless defined?(RBS)
         it "should be ignored" do
           s = client.new_stream
-          s.send headers_frame
+          s.send_frame headers_frame
 
           client << set_stream_id(f.generate(orig_frame), s.id)
         end
@@ -540,7 +540,7 @@ describe HTTP2::Client do
   describe "stream management" do
     it "should process connection management frames after GOAWAY" do
       stream = client.new_stream
-      stream.send headers_frame
+      stream.send_frame headers_frame
       client << f.generate(goaway_frame)
       client << f.generate(push_promise_frame)
       assert_equal 1, client.active_stream_count
@@ -548,7 +548,7 @@ describe HTTP2::Client do
 
     it "should deliver response headers for a stream the GOAWAY promised to finish" do
       stream = client.new_stream # id 1
-      stream.send headers_frame
+      stream.send_frame headers_frame
 
       received = nil
       stream.on(:headers) { |h| received = h }
@@ -578,7 +578,7 @@ describe HTTP2::Client do
 
     it "should drop response headers for a stream it no longer tracks once closed" do
       stream = client.new_stream
-      stream.send headers_frame
+      stream.send_frame headers_frame
       stream.close # locally reset: no longer tracked
 
       client << f.generate(goaway_frame) # nothing left to drain: :closed
@@ -594,7 +594,7 @@ describe HTTP2::Client do
   describe "graceful shutdown (GOAWAY)" do
     it "should keep the connection operating for in-flight streams after a graceful GOAWAY" do
       stream = client.new_stream
-      stream.send headers_frame
+      stream.send_frame headers_frame
 
       client << f.generate(goaway_frame)
       assert_predicate client, :closing?
@@ -608,7 +608,7 @@ describe HTTP2::Client do
 
     it "should ack SETTINGS and answer PING while closing" do
       stream = client.new_stream
-      stream.send headers_frame
+      stream.send_frame headers_frame
 
       client << f.generate(goaway_frame)
 
@@ -623,11 +623,11 @@ describe HTTP2::Client do
 
     it "should deliver in-flight streams' responses and discard untracked ones' while closing" do
       finished = client.new_stream
-      finished.send headers_frame
+      finished.send_frame headers_frame
       finished.close # locally reset: no longer tracked
 
       survivor = client.new_stream
-      survivor.send headers_frame.merge(stream: survivor.id)
+      survivor.send_frame headers_frame.merge(stream: survivor.id)
 
       received = nil
       survivor.on(:headers) { |headers| received = headers }
@@ -653,11 +653,11 @@ describe HTTP2::Client do
 
     it "should not resurrect a finished stream on a late PRIORITY while closing" do
       finished = client.new_stream
-      finished.send headers_frame
+      finished.send_frame headers_frame
       finished.close # locally reset: no longer tracked
 
       survivor = client.new_stream
-      survivor.send headers_frame.merge(stream: survivor.id)
+      survivor.send_frame headers_frame.merge(stream: survivor.id)
 
       client << f.generate(goaway_frame.merge(last_stream: survivor.id))
       assert_predicate client, :closing?
@@ -674,7 +674,7 @@ describe HTTP2::Client do
     end
 
     it "should not deliver HEADERS that would open a new stream while closing" do
-      client.new_stream.send headers_frame
+      client.new_stream.send_frame headers_frame
 
       opened = false
       client.on(:stream) { opened = true }
@@ -688,9 +688,9 @@ describe HTTP2::Client do
 
     it "should not let HEADERS on an unpromised push stream open it while closing" do
       stream = client.new_stream
-      stream.send headers_frame
+      stream.send_frame headers_frame
       second = client.new_stream
-      second.send headers_frame.merge(stream: second.id)
+      second.send_frame headers_frame.merge(stream: second.id)
 
       client << f.generate(goaway_frame.merge(last_stream: second.id))
 
@@ -707,9 +707,9 @@ describe HTTP2::Client do
 
     it "should not wait for streams the GOAWAY refused" do
       promised = client.new_stream
-      promised.send headers_frame
+      promised.send_frame headers_frame
       refused = client.new_stream
-      refused.send headers_frame.merge(stream: refused.id)
+      refused.send_frame headers_frame.merge(stream: refused.id)
 
       client << f.generate(goaway_frame.merge(last_stream: promised.id))
       assert_predicate client, :closing?
@@ -730,7 +730,7 @@ describe HTTP2::Client do
 
     it "should not wait for an undelivered push promise" do
       stream = client.new_stream
-      stream.send headers_frame
+      stream.send_frame headers_frame
       client << f.generate(push_promise_frame) # reserves stream 2, never delivered
 
       client << f.generate(goaway_frame)
@@ -742,7 +742,7 @@ describe HTTP2::Client do
 
     it "should close once the last in-flight stream finishes" do
       stream = client.new_stream
-      stream.send headers_frame
+      stream.send_frame headers_frame
 
       client << f.generate(goaway_frame)
       client << f.generate(rst_stream_frame.merge(stream: stream.id))
@@ -752,7 +752,7 @@ describe HTTP2::Client do
     end
 
     it "should close when a subsequent GOAWAY reports an error while closing" do
-      client.new_stream.send headers_frame
+      client.new_stream.send_frame headers_frame
       client << f.generate(goaway_frame)
       assert_predicate client, :closing?
 
@@ -798,7 +798,7 @@ describe HTTP2::Client do
 
       it "should accept HEADERS for a stream the client opened" do
         stream = client.new_stream
-        stream.send headers_frame
+        stream.send_frame headers_frame
         headers = nil
         stream.on(:headers) { |h| headers = h }
 
@@ -808,7 +808,7 @@ describe HTTP2::Client do
 
       it "should accept HEADERS for a promised stream" do
         stream = client.new_stream
-        stream.send headers_frame
+        stream.send_frame headers_frame
         promise = nil
         client.on(:promise) { |s| promise = s }
         client << f.generate(push_promise_frame.merge(stream: stream.id, promise_stream: 2,
@@ -861,7 +861,7 @@ describe HTTP2::Client do
 
       cc = Compressor.new
       stream = client.new_stream
-      stream.send headers_frame
+      stream.send_frame headers_frame
       headers = headers_frame.merge(stream: stream.id)
       headers[:payload] = cc.encode(req_headers)
 
@@ -880,7 +880,7 @@ describe HTTP2::Client do
 
       cc = Compressor.new
       stream = client.new_stream
-      stream.send headers_frame
+      stream.send_frame headers_frame
       h1 = headers_frame
       h2 = continuation_frame
 
@@ -902,13 +902,25 @@ describe HTTP2::Client do
     end
   end
 
+  describe "#send (deprecated)" do
+    it "should emit a deprecation warning and send the frame" do
+      frames = []
+      client.on(:frame) { |bytes| frames << bytes }
+
+      _, err = capture_io { client.send settings_frame }
+
+      assert_match(/Client#send is deprecated/, err)
+      refute_empty frames
+    end
+  end
+
   describe "API" do
     it ".goaway should generate GOAWAY frame with last processed stream ID" do
       stream = client.new_stream
-      stream.send headers_frame
+      stream.send_frame headers_frame
 
       frames = []
-      client.stub(:send, ->(frame) { frames << frame }) do
+      client.stub(:send_frame, ->(frame) { frames << frame }) do
         client.goaway(:internal_error, "payload")
       end
 

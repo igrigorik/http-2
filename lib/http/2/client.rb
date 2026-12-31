@@ -36,9 +36,16 @@ module HTTP2
     #
     # @see Connection
     # @param frame [Hash]
-    def send(frame)
+    def send_frame(frame)
       send_connection_preface
       super
+    end
+
+    # @deprecated use the Stream API to send frames instead.
+    # @param frame [Hash]
+    def send(frame)
+      warn "HTTP2::Client#send is deprecated, use the Stream API to send frames instead", uplevel: 1
+      send_frame(frame)
     end
 
     def receive(frame)

@@ -74,9 +74,9 @@ module HTTP2
           # if buffer is empty, and frame is either end 0 length OR
           # is within available window size, skip buffering and send immediately.
           if @remote_window.positive?
-            return send_frame(frame, encode) if frame_size <= @remote_window
+            return send_data_frame(frame, encode) if frame_size <= @remote_window
           elsif frame_size.zero? && end_stream
-            return send_frame(frame, encode)
+            return send_data_frame(frame, encode)
           end
         end
 
@@ -84,11 +84,11 @@ module HTTP2
       end
 
       while (frame = @send_buffer.retrieve(@remote_window))
-        send_frame(frame, encode)
+        send_data_frame(frame, encode)
       end
     end
 
-    def send_frame(frame, encode)
+    def send_data_frame(frame, encode)
       sent = frame[:payload].bytesize
 
       manage_state(frame) do

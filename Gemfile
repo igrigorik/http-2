@@ -4,6 +4,7 @@ source "https://rubygems.org"
 
 gemspec
 
+gem "benchmark", require: false
 gem "rake", require: false
 
 group :development do
@@ -14,6 +15,7 @@ group :development do
     gem "rubocop-minitest"
     gem "rubocop-on-rbs"
     gem "rubocop-performance"
+    gem "rubocop_spinel"
     gem "rubocop-thread_safety"
   end
   gem "irb" if RUBY_VERSION >= "4.0.0"

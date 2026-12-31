@@ -2,6 +2,8 @@ module HTTP2
   class Client < Connection
     def upgrade: () -> Stream
 
+    def send: (connection_frame_props | stream_frame_props frame) -> void
+
     def send_connection_preface: () -> void
 
     def self.settings_header: (settings_enum) -> String
